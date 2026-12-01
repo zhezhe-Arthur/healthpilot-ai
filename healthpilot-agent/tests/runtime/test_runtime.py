@@ -9,7 +9,7 @@ from langchain_core.messages import (
 )
 
 from app import runtime
-from tests.plan_fixtures import plan_request
+from tests.shared.plan_fixtures import plan_request
 
 from app.middleware.safety_middleware import (
     SafetyGuardException,

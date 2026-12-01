@@ -1,5 +1,7 @@
 import pytest
 
+pytestmark = pytest.mark.live
+
 from app.agent.health_agent import health_agent
 from app.agent.weekly_plan_agent import weekly_plan_agent
 

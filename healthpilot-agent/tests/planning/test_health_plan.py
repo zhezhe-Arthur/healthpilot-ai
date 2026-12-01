@@ -11,6 +11,7 @@ from app.guardrails.plan_guard import check_weekly_plan
     os.getenv("RUN_LLM_TESTS") != "1",
     reason="需要主动开启真实模型调用",
 )
+@pytest.mark.live
 def test_weekly_plan_agent_generation():
     result = weekly_plan_agent.invoke({
         "messages": [

@@ -4,10 +4,13 @@ import os
 import pytest
 
 from app.runtime import run_health_chat, run_weekly_plan
-from tests.plan_fixtures import plan_request
-from tests.test_plan_contract import plan_data
+from tests.shared.plan_fixtures import plan_request
+from tests.shared.plan_fixtures import plan_data
 
-pytestmark = pytest.mark.skipif(os.getenv("RUN_LLM_TESTS") != "1", reason="需要主动开启真实模型调用")
+pytestmark = [
+    pytest.mark.live,
+    pytest.mark.skipif(os.getenv("RUN_LLM_TESTS") != "1", reason="需要主动开启真实模型调用"),
+]
 
 
 class RecordingAgent:

@@ -1,13 +1,14 @@
 
-from pathlib import Path
 import re
 
 import pytest
 import yaml
 
+from tests.shared.paths import AGENT_ROOT, TESTS_ROOT
+
 
 # Skills 根目录
-SKILLS_DIR = Path(__file__).resolve().parents[1] / "app" / "skills"
+SKILLS_DIR = AGENT_ROOT / "app" / "skills"
 
 # 当前项目的六个 Skills
 SKILL_NAMES = [
@@ -74,6 +75,6 @@ def test_internal_file_references_exist():
 
 
 def test_smoke_script_skill_paths_exist():
-    script = Path(__file__).with_name("test_agent.py").read_text(encoding="utf-8")
+    script = (TESTS_ROOT / "manual" / "inspect_skills.py").read_text(encoding="utf-8")
     for reference in re.findall(r"/skills/([A-Za-z0-9_./-]+\.md)", script):
         assert (SKILLS_DIR / reference).is_file(), reference

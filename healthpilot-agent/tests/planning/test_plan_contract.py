@@ -1,7 +1,5 @@
 import json
-from datetime import date
 from decimal import Decimal
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -10,18 +8,8 @@ from pydantic import ValidationError
 from app.runtime import run_weekly_plan
 from app.schemas.health_plan import WeeklyPlan, WeeklyPlanRequest, to_java_draft
 from app.guardrails.plan_guard import check_weekly_plan, exercise_minutes
-from tests.plan_fixtures import plan_request
-
-
-def plan_data(week="2026-11-30", category="exercise", quantity=15):
-    return {
-        "weekStartDate": week,
-        "items": [{
-            "category": category, "title": "轻松散步",
-            "scheduledWeekdays": [1, 2, 3, 4, 5, 6, 7],
-            "targetQuantity": quantity, "targetUnit": "分钟", "sortOrder": 0,
-        }],
-    }
+from tests.shared.plan_fixtures import plan_request, plan_data
+from tests.shared.paths import REPO_ROOT
 
 
 @pytest.mark.parametrize("mode", ["MANUAL", "AUTO_WITH_FEEDBACK", "AUTO_NO_FEEDBACK"])
@@ -132,7 +120,7 @@ def test_plan_item_limit():
 
 def test_java_contract_fixture_matches_python_adapter():
     # 同一份 JSON 由 Java 的真实 DTO + Bean Validation 测试读取。
-    fixture = Path(__file__).resolve().parents[2] / "healthpilot-server/src/test/resources/contracts/agent-weekly-plan.json"
+    fixture = REPO_ROOT / "healthpilot-server/src/test/resources/contracts/agent-weekly-plan.json"
     expected = json.loads(fixture.read_text(encoding="utf-8"))
     data = plan_data()
     item = data["items"][0]

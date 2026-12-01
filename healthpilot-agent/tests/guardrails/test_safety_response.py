@@ -4,7 +4,7 @@ from unittest.mock import Mock
 import pytest
 
 from app import runtime
-from tests.plan_fixtures import plan_request
+from tests.shared.plan_fixtures import plan_request
 
 from app.guardrails.safety_response import (
     resolve_safety_response,

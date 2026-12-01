@@ -1,5 +1,5 @@
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from app.guardrails.llm_guard import (
@@ -16,10 +16,24 @@ from app.agent.health_agent import extract_health_memory
 from app.middleware.safety_middleware import (
     SafetyGuardException,
     SafetyServiceException,
+    require_input_pass,
+    _approved_input_scope,
 )
 from app.guardrails.safety_response import (
     resolve_safety_response,
     resolve_service_failure,
+)
+
+# 统一意图识别入口
+from app.intent.resolver import resolve_intent
+
+# 业务路由入口
+from app.intent.router import route_intent
+
+# 路由相关数据结构
+from app.schemas.route import (
+    RouteTarget,
+    RouteResult,
 )
 
 logger = logging.getLogger(__name__)
@@ -32,9 +46,19 @@ class RuntimeResult:
     status: str
     data: Any = None
     messages: list[str] = field(default_factory=list)
+    # 提示、警告及错误信息
+    messages: list[str] = field(
+        default_factory=list
+    )
+
+    # 待确认的健康记忆候选
     memory_candidates: list[dict] = field(
         default_factory=list
     )
+
+    # 本次请求的意图识别及路由结果
+    # 兼容之前直接调用 Runtime 的方式
+    route: RouteResult | None = None
 
 
 def review(reason: str) -> RuntimeResult:
@@ -300,4 +324,252 @@ def run_weekly_plan(
         status="READY",
         data=draft,
         messages=rule_result.warnings,
+    )
+
+# Runtime 统一业务请求入口
+
+def run_request(
+    user_text: str,
+    *,
+    plan_request: WeeklyPlanRequest | dict | None = None,
+    health_agent=None,
+    weekly_plan_agent=None,
+) -> RuntimeResult:
+    """
+    HealthPilot AI 统一业务入口。
+
+    执行流程：
+
+    1. 输入合法性校验
+    2. 输入安全审查
+    3. 多层意图识别
+    4. 业务路由
+    5. 业务执行
+    6. 返回统一运行结果
+
+    plan_request 必须由可信业务层根据本次用户请求
+    和已确认的健康资料构造。
+
+    Agent 参数用于内部依赖注入及测试，
+    不应由外部 API 客户端控制。
+    """
+
+    # ======================================
+    # 1. 输入合法性校验
+    # ======================================
+
+    user_text = user_text.strip()
+
+    if not user_text:
+        return review(
+            "请输入你想咨询的健康问题。"
+        )
+
+    if len(user_text) > 12000:
+        return review(
+            "请适当缩短输入内容后重新发送。"
+        )
+
+    # 2. 入口输入安全审查
+
+    try:
+
+        # 在意图识别之前执行安全审查
+        require_input_pass(user_text)
+
+    except SafetyGuardException as exc:
+
+        # 用户输入未通过安全审查
+        return handle_safety_exception(exc)
+
+    except SafetyServiceException as exc:
+
+        # 安全服务调用失败
+        return handle_safety_service_exception(exc)
+
+    except Exception as exc:
+
+        # 意外异常时仍然禁止继续执行
+        logger.warning(
+            "入口安全审查异常：%s",
+            type(exc).__name__,
+        )
+
+        return handle_safety_service_exception(
+            SafetyServiceException(stage="input")
+        )
+
+
+    # 3. 意图识别及业务路由
+
+    try:
+
+        # L1 规则匹配 + L2 小模型语义识别
+        intent_result = resolve_intent(
+            user_text
+        )
+
+        # 将意图转换为业务执行目标
+        route = route_intent(
+            intent_result
+        )
+
+    except Exception as exc:
+
+        logger.warning(
+            "意图识别或路由异常：%s",
+            type(exc).__name__,
+        )
+
+        return review(
+            "暂时无法识别你的请求，请稍后重试。"
+        )
+
+    # 获取最终业务目标
+    target = route.target
+
+    # 4. 健康咨询业务
+
+    if target == RouteTarget.HEALTH_AGENT:
+
+        # 当前用户文本已经通过安全审查
+        # 仅在此次执行范围内允许复用
+        with _approved_input_scope(user_text):
+
+            result = run_health_chat(
+                user_text,
+                agent=health_agent,
+            )
+
+        # 保留原有运行结果，增加路由信息
+        return replace(
+            result,
+            route=route,
+        )
+
+    # 5. 健康计划生成及调整业务
+
+    if target in {
+        RouteTarget.GENERATE_PLAN,
+        RouteTarget.ADJUST_PLAN,
+    }:
+
+        # 意图识别成功不代表业务参数完整
+        if plan_request is None:
+
+            return RuntimeResult(
+                status="REVIEW",
+                messages=[
+                    "需要先获取已确认的健康资料"
+                    "及完整的计划请求参数。"
+                ],
+                route=route,
+            )
+
+        # 验证可信业务层提供的计划请求
+        try:
+
+            validated_request = (
+                WeeklyPlanRequest.model_validate(
+                    plan_request
+                )
+            )
+
+        except ValidationError:
+
+            return RuntimeResult(
+                status="REVIEW",
+                messages=[
+                    "计划请求参数不完整或无效。"
+                ],
+                route=route,
+            )
+
+        # 调整已有计划必须提供历史计划
+        if (
+            target == RouteTarget.ADJUST_PLAN
+            and validated_request.previous_plan is None
+        ):
+
+            return RuntimeResult(
+                status="REVIEW",
+                messages=[
+                    "调整健康计划需要提供已有计划。"
+                ],
+                route=route,
+            )
+
+        # 不复用原始用户文本的安全审查结果
+        # Weekly Plan Agent 接收的是完整请求 JSON
+        # 仍由 SafetyMiddleware 重新审查
+        result = run_weekly_plan(
+            validated_request,
+            agent=weekly_plan_agent,
+        )
+
+        return replace(
+            result,
+            route=route,
+        )
+
+
+    # 6. 固定业务响应
+
+    if target in {
+        RouteTarget.GREETING,
+        RouteTarget.OUT_OF_SCOPE,
+        RouteTarget.NO_ACTION,
+    }:
+
+        # 不调用任何业务 Agent
+        return RuntimeResult(
+            status="READY",
+            data=route.message,
+            route=route,
+        )
+
+    # 7. 澄清及服务异常
+
+    if target in {
+        RouteTarget.CLARIFICATION,
+        RouteTarget.SERVICE_ERROR,
+    }:
+
+        return RuntimeResult(
+            status="REVIEW",
+            messages=[
+                route.message
+                or "当前请求需要进一步处理。"
+            ],
+            route=route,
+        )
+
+    # 8. 暂未接入的业务
+
+    if target in {
+        RouteTarget.QUERY_PLAN,
+        RouteTarget.QUERY_PROFILE,
+        RouteTarget.UPDATE_HEALTH_INFO,
+        RouteTarget.WEEKLY_REVIEW,
+    }:
+
+        # 后续接入 Java API 和业务 Tools
+        # 目前不伪造查询结果，也不直接修改数据库
+        return RuntimeResult(
+            status="REVIEW",
+            messages=[
+                "该业务已完成意图识别，"
+                "业务服务暂未接入。"
+            ],
+            route=route,
+        )
+
+    # 9. 未知路由安全兜底
+
+    return RuntimeResult(
+        status="REVIEW",
+        messages=[
+            "暂时无法处理该业务请求。"
+        ],
+        route=route,
     )
