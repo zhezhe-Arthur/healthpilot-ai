@@ -31,7 +31,7 @@ from app.schemas.intent import (
 )
 import re
 
-from app.intent.rules import normalize_text
+from app.intent.rules import HEALTH_PLAN_OBJECT, normalize_text
 
 # 创建日志对象
 logger = logging.getLogger(__name__)
@@ -162,6 +162,9 @@ SYSTEM_PROMPT = """
     7. 缺少必要的历史上下文时，返回 UNKNOWN，
        并将 requires_clarification 设置为 true。
     8. 非健康相关请求返回 OUT_OF_SCOPE。
+       旅游、学习、工作计划不属于健康计划，不能仅因出现“制定计划”就执行健康业务。
+       否定操作后仍有咨询请求时，识别剩余咨询；例如“不用修改计划只解释一下原因”
+       属于 HEALTH_CHAT；若缺少解释所需上下文，应要求澄清，不能视为纯取消。
     9. 仅返回符合指定 JSON Schema 的结果。
     10. 不要解释，不要输出 Markdown。
     
@@ -392,13 +395,18 @@ CONTEXT_ONLY_PATTERN = re.compile(
 )
 
 
-# 仅包含否定操作，没有其他明确业务请求
+# 封闭的操作和对象组合，必须完整匹配；任何额外请求均交给模型。
 NEGATIVE_ONLY_PATTERN = re.compile(
     r"(?:我)?"
     r"(?:不要|不想|不用|不需要|暂时不|别)"
     r"(?:再)?"
-    r"(?:生成|制定|创建|调整|修改|记录|保存|更新)"
-    r"[^，,。；;！？!?]{0,30}"
+    r"(?:"
+    r"(?:生成|制定|创建|调整|修改|更新)"
+    r"(?:我的|之前的|本周的|下周的|本周|下周)?"
+    rf"(?:{HEALTH_PLAN_OBJECT}|计划|方案)"
+    r"|(?:记录|保存|更新)(?:我的)?(?:体重|身高|血压|血糖|健康信息)"
+    r")"
+    r"(?:了|吧)?"
 )
 
 
@@ -435,10 +443,7 @@ def _precheck_intent(
     # 保守处理纯否定指令
     if (
         NEGATIVE_ONLY_PATTERN.fullmatch(text)
-        and not re.search(
-            r"但|不过|而是|另外|同时|只想|只要|和|并且",
-            text,
-        )
+        and not user_text.rstrip().endswith(("?", "？"))
     ):
 
         return IntentResult(

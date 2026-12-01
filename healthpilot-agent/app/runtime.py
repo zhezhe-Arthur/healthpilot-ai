@@ -9,7 +9,7 @@ from app.guardrails.llm_guard import (
 from app.guardrails.plan_guard import (
     check_weekly_plan,
 )
-from app.schemas.health_plan import WeeklyPlan, WeeklyPlanRequest, to_java_draft
+from app.schemas.health_plan import PlanOperation, WeeklyPlan, WeeklyPlanRequest, to_java_draft
 from pydantic import ValidationError
 from app.agent.health_agent import extract_health_memory
 
@@ -59,6 +59,9 @@ class RuntimeResult:
     # 本次请求的意图识别及路由结果
     # 兼容之前直接调用 Runtime 的方式
     route: RouteResult | None = None
+
+    # 保留调整依据，供 Java 保存前复核；不混入现有草稿 DTO。
+    adjustment_target: dict | None = None
 
 
 def review(reason: str) -> RuntimeResult:
@@ -249,13 +252,13 @@ def run_weekly_plan(
     request: WeeklyPlanRequest | dict,
     agent=None,
 ) -> RuntimeResult:
-    """Weekly Plan Agent 七天计划生成入口。"""
+    """Weekly Plan Agent 七天计划生成及目标周草稿调整入口。"""
 
     # 1. 验证业务参数
     try:
         request = WeeklyPlanRequest.model_validate(request)
     except ValidationError:
-        return review("计划请求无效，请检查模式、目标周、已确认资料及历史计划")
+        return review("计划请求无效，请检查操作、模式、目标周、已确认资料及计划快照")
 
     try:
         if agent is None:
@@ -324,6 +327,12 @@ def run_weekly_plan(
         status="READY",
         data=draft,
         messages=rule_result.warnings,
+        adjustment_target=(
+            request.target_plan.model_dump(
+                by_alias=True, mode="json", include={"plan_id", "version", "status"},
+            )
+            if request.target_plan is not None else None
+        ),
     )
 
 # Runtime 统一业务请求入口
@@ -485,16 +494,17 @@ def run_request(
                 route=route,
             )
 
-        # 调整已有计划必须提供历史计划
-        if (
-            target == RouteTarget.ADJUST_PLAN
-            and validated_request.previous_plan is None
-        ):
+        # 自然语言路由与可信业务层的操作必须一致，不能推测或重写操作。
+        expected_operation = (
+            PlanOperation.ADJUST if target == RouteTarget.ADJUST_PLAN
+            else PlanOperation.GENERATE
+        )
+        if validated_request.operation != expected_operation:
 
             return RuntimeResult(
                 status="REVIEW",
                 messages=[
-                    "调整健康计划需要提供已有计划。"
+                    "计划操作与请求意图不一致；调整需要明确提供目标周草稿及版本。"
                 ],
                 route=route,
             )

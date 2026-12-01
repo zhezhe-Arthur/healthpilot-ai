@@ -41,17 +41,22 @@ DOMAIN_KEYWORDS = {
 
 # 2. 业务规则
 
+# 只接受明确的健康计划对象；其他修饰或对象交给 L2 判断。
+HEALTH_PLAN_OBJECT = (
+    r"(?:健康|运动|健身|锻炼|饮食|营养|减肥|减脂|睡眠|作息|心理健康|慢性病管理)"
+    r"(?:计划|方案)"
+)
+PLAN_MODIFIERS = r"(?:一下)?(?:一份|一个)?(?:我的)?(?:本周|下周|这周|七天|7天|一周)?(?:的)?"
+
 INTENT_RULES = {
     IntentType.GENERATE_PLAN: (
         r"(生成|制定|创建|安排|制订)"
-        r".{0,16}"
-        r"(计划|方案)$",
+        + PLAN_MODIFIERS + HEALTH_PLAN_OBJECT,
     ),
 
     IntentType.ADJUST_PLAN: (
         r"(修改|调整|更新|重新安排)"
-        r".{0,16}"
-        r"(计划|方案)$",
+        + PLAN_MODIFIERS + HEALTH_PLAN_OBJECT,
     ),
 
     IntentType.QUERY_PLAN: (

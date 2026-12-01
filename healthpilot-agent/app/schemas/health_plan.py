@@ -2,6 +2,7 @@
 from datetime import date
 from decimal import Decimal
 from enum import Enum
+from typing import Literal
 
 from pydantic import (
     BaseModel,
@@ -34,6 +35,11 @@ class PlanMode(str, Enum):
     MANUAL = "MANUAL"
     AUTO_WITH_FEEDBACK = "AUTO_WITH_FEEDBACK"
     AUTO_NO_FEEDBACK = "AUTO_NO_FEEDBACK"
+
+
+class PlanOperation(str, Enum):
+    GENERATE = "GENERATE"
+    ADJUST = "ADJUST"
 
 
 class PlanItem(BaseModel):
@@ -99,6 +105,20 @@ class WeeklyPlan(BaseModel):
         return value
 
 
+class DraftPlanTarget(BaseModel):
+    """由 Java 授权读取的目标草稿快照；版本供保存时复核。"""
+
+    model_config = ConfigDict(
+        alias_generator=to_camel, populate_by_name=True, extra="forbid",
+        revalidate_instances="always",
+    )
+
+    plan_id: int = Field(gt=0, strict=True)
+    version: int = Field(ge=0, strict=True)
+    status: Literal["DRAFT"]
+    plan: WeeklyPlan
+
+
 class WeeklyPlanRequest(BaseModel):
     """调用方负责授权并提供已确认资料；此对象不从自由文本推测业务参数。"""
 
@@ -108,17 +128,28 @@ class WeeklyPlanRequest(BaseModel):
     )
 
     mode: PlanMode
+    operation: PlanOperation = PlanOperation.GENERATE
     week_start_date: date
     confirmed_profile: dict[str, JsonValue]
     health_goals: list[dict[str, JsonValue]]
     user_text: str = ""
     weekly_feedback: dict[str, JsonValue] | None = None
     previous_plan: WeeklyPlan | None = None
+    target_plan: DraftPlanTarget | None = None
 
     @model_validator(mode="after")
     def validate_context(self):
         if self.week_start_date.weekday() != 0:
             raise ValueError("目标周必须从周一开始")
+        if self.operation == PlanOperation.ADJUST:
+            if self.mode != PlanMode.MANUAL:
+                raise ValueError("调整目标周草稿只支持 MANUAL 模式")
+            if self.target_plan is None:
+                raise ValueError("调整计划必须提供目标草稿、计划 ID、版本和状态")
+            if self.target_plan.plan.week_start_date != self.week_start_date:
+                raise ValueError("目标草稿必须属于请求指定的同一周")
+        elif self.target_plan is not None:
+            raise ValueError("生成计划不能携带待调整草稿，请使用 ADJUST 操作")
         if self.mode == PlanMode.AUTO_NO_FEEDBACK:
             if self.previous_plan is None:
                 raise ValueError("无反馈自动生成缺少上一份确认计划")

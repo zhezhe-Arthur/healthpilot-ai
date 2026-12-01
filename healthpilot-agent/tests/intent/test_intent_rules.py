@@ -80,6 +80,15 @@ def test_explicit_intent(text, expected):
     )
 
 
+@pytest.mark.parametrize("action", ["制定", "调整"])
+@pytest.mark.parametrize("object_text", ["旅游计划", "学习计划", "工作计划", "计划", "健康知识学习计划"])
+def test_plan_rule_requires_explicit_health_object(action, object_text):
+    result = match_intent(f"帮我{action}{object_text}")
+    assert result.intent == IntentType.UNKNOWN
+    assert result.source == IntentSource.UNKNOWN
+    assert not result.matched_rules
+
+
 # ==========================================
 # 2. 否定与歧义识别测试（11条）
 # ==========================================

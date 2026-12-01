@@ -24,6 +24,7 @@ from app.schemas.intent import (
 )
 
 from app.schemas.route import RouteTarget
+from tests.shared.plan_fixtures import plan_request
 
 
 # ==========================================
@@ -575,3 +576,42 @@ def test_greeting_integration(
 
     # 规则识别成功，不调用小模型
     mock_classifier.assert_not_called()
+
+
+@pytest.mark.parametrize("text", [
+    "帮我制定旅游计划", "帮我制定学习计划", "帮我调整工作计划",
+])
+@pytest.mark.parametrize("has_plan_context", [False, True])
+def test_non_health_plans_reach_l2_without_executing_plan(
+    text, has_plan_context, mock_guard, mock_classifier,
+):
+    mock_classifier.return_value = classifier.SmallModelOutput(intent=IntentType.OUT_OF_SCOPE)
+    plan_agent = Mock()
+    health_agent = Mock()
+    result = runtime.run_request(
+        text, plan_request=plan_request() if has_plan_context else None,
+        weekly_plan_agent=plan_agent, health_agent=health_agent,
+    )
+    assert result.status == "READY"
+    assert result.route.target == RouteTarget.OUT_OF_SCOPE
+    assert not result.messages
+    mock_classifier.assert_called_once_with(text)
+    plan_agent.invoke.assert_not_called()
+    health_agent.invoke.assert_not_called()
+
+
+@pytest.mark.parametrize("text", [
+    "不用修改计划只解释一下原因",
+    "不要生成健康计划先告诉我为什么",
+    "不要记录体重我想了解睡眠",
+    "不用修改计划可以解释一下吗",
+])
+def test_negation_with_question_still_answers(
+    text, mock_guard, mock_classifier, mock_memory, test_agent,
+):
+    result = runtime.run_request(text, health_agent=test_agent)
+    mock_classifier.assert_called_once_with(text)
+    assert result.route.target == RouteTarget.HEALTH_AGENT
+    assert result.status == "READY"
+    assert result.data == TEST_ANSWER
+    assert "negative_only" not in result.route.intent_result.matched_rules

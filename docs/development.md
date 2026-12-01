@@ -1,6 +1,6 @@
 # HealthPilot AI 开发手册
 
-> 版本：v1.1 · 2026-11-25
+> 版本：v1.4 · 2026-12-01
 > 范围：第一章 Server（Java 服务）；第二章 Docker（WSL2、Docker Desktop、OpenSandbox）；第三章 HealthPilot-agent（Python AI 服务）
 > 本手册记录**项目开发架构、设计约束、实现状态及技术原理**。日常启动与故障处理见《HealthPilot AI 运行手册》。
 
@@ -25,7 +25,7 @@ Java Spring Boot 业务服务（healthpilot-server，:8080）
        │ 后续由 Java 主动请求（尚未联调）
        ▼
 Python FastAPI + DeepAgents（:8001，基础调用已完成）
-  ├─ 单 Agent + Skills
+  ├─ Health Agent + Weekly Plan Agent + Skills
   ├─ 只读健康数据工具与安全护栏
   └─ 按需调用 OpenSandbox（:8090，环境已部署）
 ```
@@ -51,7 +51,7 @@ Python FastAPI + DeepAgents（:8001，基础调用已完成）
 | 迁移 | Flyway |
 | 后端源码目录 | `D:\AI\healthpilot-ai\healthpilot-server` |
 | Java 服务端口 | `8080` |
-| Agent 技术选型 | Python + FastAPI + DeepAgents / LangGraph（基础调用已完成，Skills 待接入） |
+| Agent 技术选型 | Python + FastAPI + DeepAgents / LangGraph（双 Agent Runtime 与 Skills 加载已实现，Java 联调待完成） |
 | 沙箱服务 | OpenSandbox Server，端口 `8090`（部署已验证） |
 
 业务服务的启动入口是 `HealthPilotServerApplication`。源码基础包为 `com.healthpilot.server`，七天计划功能位于 `com.healthpilot.server.healthplan`。
@@ -132,8 +132,8 @@ mvn package
 这部分是**既定下一阶段方案，不代表现在已完成**。
 
 - Java 查询并整理授权用户的健康画像、目标、每周反馈，把必要数据传给 Agent 服务。
-- Python 使用一个 DeepAgents Agent，并按需加载五种 Skills：`exercise`、`nutrition`、`sleep`、`mental_health`、`weekly_planning`。
-- Agent 使用只读业务工具，输出按 Pydantic 约束的结构化七天计划。
+- Python Runtime 分别调用 Health Agent 与 Weekly Plan Agent，按需读取六个 Skills；具体边界见第三章。
+- 计划 Agent 输出按 Pydantic 约束的内部七天计划，Runtime 校验后显式转换为 Java 草稿 DTO；授权业务数据工具仍待接入。
 - Java 再次校验输出字段、权限及业务规则，保存为 `DRAFT`；用户确认后才进入 `CONFIRMED`。
 - Guardrails 覆盖输入检查、高风险健康建议控制、可用工具限制、输出结构校验。OpenSandbox 仅在确有隔离执行需求时使用，不能直接挂载数据库凭据。
 
@@ -249,80 +249,157 @@ osb sandbox create
 
 ## 第三章 HealthPilot-agent（Python AI 服务）
 
-### 3.1 定位与服务边界
+### 3.1 双 Agent 与 Runtime 职责
 
-Agent 基于健康档案、健康目标和每周反馈生成连续七天的健康计划。采用 **单 Agent + Skills**，Java 负责授权、业务校验和持久化；生成结果经 Java 保存为 DRAFT，用户确认后才变为 CONFIRMED。没有每日手动打卡。
+当前由 Runtime 分别调用两个独立 Agent 入口，保留职责拆分：
 
-目标链路为：Java（8080）→ FastAPI Agent（8001）→ DeepSeek / DeepAgents → 结构化计划 → Java。当前仅完成独立服务骨架和模型基础调用，尚未完成这条业务链路。OpenSandbox（8090）仅在需要隔离执行时接入，当前 Agent 未调用沙箱。
+- **Health Agent**：自然对话，经公共安全中间件审查后返回；随后提取待确认记忆。候选记忆单独审查，提取失败不破坏已完成的聊天回复。
+- **Weekly Plan Agent**：读取计划请求上下文和 Skills，使用 ToolStrategy(WeeklyPlan) 生成结构化候选计划。
+- **Runtime**：请求校验、目标周核对、确定性业务规则及 Java DTO 转换。安全服务重试耗尽返回 REVIEW，不放行。
+- **Java**：负责用户授权、已确认画像和历史计划的可信来源、最终校验、保存 DRAFT 与用户确认。Python 不直接写业务数据库。
 
-### 3.2 当前代码结构与依赖
+两个入口都配置 Skills 与 SafetyMiddleware，禁用通用子 Agent；不是由一个 Agent 自动委派另一个。FastAPI 当前仍只有 GET /health，尚未暴露 Runtime 业务接口或完成 Java 服务间调用。OpenSandbox 尚未接入这条链路。
 
-项目目录：`D:\AI\healthpilot-ai\healthpilot-agent`。
+### 3.2 当前模块
 
-| 文件 / 目录 | 当前职责 |
+| 文件 | 职责 |
 |---|---|
-| `app/main.py` | FastAPI 入口，提供 `GET /health` |
-| `app/config.py` | 使用 pydantic-settings 加载环境变量和当前工作目录中的 .env |
-| `app/agent/health_agent.py` | 模型初始化、角色提示和单 Agent 创建 |
-| `app/api/`、`app/schemas/` | 当前仅有包初始化文件，业务 API 和计划 Schema 待开发 |
-| `test_agent.py` | 真实模型调用的手工冒烟脚本，无自动化断言 |
-| `requirements.txt` | fastapi、uvicorn[standard]、pydantic-settings、deepagents、langchain-openai |
-| `.env.example` | 已存在但为空，配置示例尚待补齐 |
-| `.env`、`.venv/` | 本地配置与独立虚拟环境，不提交 Git |
+| app/runtime.py | run_request 统一路由、run_health_chat 与 run_weekly_plan；返回 READY / REVIEW / REJECT |
+| app/intent/rules.py、classifier.py、resolver.py、router.py | L1 明确规则、L2 小模型、结果协调与业务路由 |
+| app/agent/health_agent.py | 对话 Agent、Skills 后端及待确认记忆提取 |
+| app/agent/weekly_plan_agent.py | 七天计划 Agent、结构化输出和规划提示 |
+| app/schemas/health_plan.py | WeeklyPlanRequest、DraftPlanTarget、内部 WeeklyPlan、分类枚举和 to_java_draft |
+| app/schemas/health_memory.py | 记忆候选 Schema |
+| app/middleware/safety_middleware.py | 对话及结构化计划的输入/输出审查 |
+| app/guardrails/llm_guard.py | Qwen3Guard 调用、结果解析、有限重试 |
+| app/guardrails/plan_guard.py | 七天覆盖、排序唯一、目标周一致、无反馈时长比较 |
+| tests/planning/test_plan_contract.py | 上下文传递、分类绕过、保存边界及共享契约回归 |
+| tests/runtime/test_plan_adjustment.py | 同周草稿调整、状态/版本字段、操作匹配及完整上下文审查回归 |
+| tests/runtime/test_runtime_live.py | 使用虚构资料的真实双入口验收，默认不运行 |
 
-依赖清单尚未固定版本；复现时应记录实际安装版本。此次未检查本地密钥内容。
+DeepSeek 配置读取 app/config.py，默认模型标识 deepseek-flash；此处仅记录项目配置，不将别名永久绑定厂商版本。requirements.txt 尚未锁版本。
 
-### 3.3 模型接入与单 Agent 配置
+### 3.3 明确的计划请求与输出契约
 
-当前通过 `ChatOpenAI` 连接 `https://api.deepseek.com`，模型名读取 `DEEPSEEK_MODEL`，代码默认值为 `deepseek-flash`。这里只记录项目配置，不将模型别名与某个厂商版本永久绑定。
+run_weekly_plan 接收 WeeklyPlanRequest 或符合其结构的字典，替代旧的 user_text、mode、previous_plan 分散参数。核心字段及必填条件如下：
 
-现有调用参数为 `temperature=0.3`、`timeout=60`、`max_retries=2`。代码通过 HarnessProfile 禁用默认通用子 Agent，同时传入 `subagents=[]`。当前 `tools=[]` 表示未添加业务自定义工具，不代表框架没有内置工具。
-
-系统提示要求使用中文、不编造缺失健康信息、只提供一般健康管理建议、不进行疾病诊断或处方治疗，并遵循七天计划、每周反馈、用户确认规则。这些是提示层约束；程序级安全校验仍待实现。FastAPI 当前没有导入或调用 health_agent，健康检查成功不能证明模型服务可用。
-
-### 3.4 六个 Skills 的文件与接入状态
-
-| Skill | 规划职责 |
+| 字段 | 含义 |
 |---|---|
-| exercise | 根据运动基础、限制条件和反馈制定渐进运动安排 |
-| nutrition | 结合饮食偏好、过敏与限制制定可执行的饮食行动 |
-| sleep | 根据作息和睡眠反馈制定一般性改善建议 |
-| mental_health | 提供低负担的压力管理与心理健康支持 |
-| weekly_planning | 综合各领域及慢性病约束，依据已知反馈编排七天计划；无反馈时保守更新，不猜测完成量 |
-| chronic_condition_support | 慢性病管理和记录：整理已有安排、限制、记录、待办及未知项；不诊断或用药 |
+| mode | MANUAL / AUTO_WITH_FEEDBACK / AUTO_NO_FEEDBACK |
+| operation | GENERATE / ADJUST；省略时默认为 GENERATE，兼容原有生成调用 |
+| weekStartDate | 调用方指定的目标周一，不从自然语言推测 |
+| confirmedProfile | 经调用方授权取得的已确认画像，未知字段留空 |
+| healthGoals | 已确认目标对象列表 |
+| userText | 用户补充要求，不能覆盖业务模式或目标周 |
+| weeklyFeedback | 每周实际反馈；无反馈模式必须为 null，有反馈模式必须非空 |
+| previousPlan | 最近已确认的内部 WeeklyPlan；无反馈模式必填，日期必须早于目标周 |
+| targetPlan | ADJUST 必填的目标草稿快照，GENERATE 禁止携带；见下方约束 |
+
+完整请求序列化为 JSON 传入计划 Agent 的用户消息，公共中间件也审查同一上下文。输出日期必须与请求 weekStartDate 完全一致，而非仅验证周一。确认状态与数据归属仍需 Java 校验，Python 字段名本身不证明数据已获授权或确认。
+
+同周草稿调整使用 `operation=ADJUST`、`mode=MANUAL`。`targetPlan` 必须包含正整数 `planId`、非负整数 `version`、明确的 `status=DRAFT` 和内部 `WeeklyPlan` 形状的 `plan`；ID 和版本不接受字符串或布尔值。草稿日期必须等于请求目标周，CONFIRMED、未知状态和缺失字段均拒绝。`previousPlan` 仍表示较早的已确认历史参考，不可用同周草稿替代；自动模式不允许用 ADJUST 绕过原有历史日期及无反馈负荷约束。
+
+`run_request` 检查路由与 operation 一致：ADJUST_PLAN 只能执行 ADJUST，GENERATE_PLAN 只能执行 GENERATE。不根据自然语言擅自更改调用方提供的业务参数。成功调整时 `RuntimeResult.adjustment_target` 原样保留 planId、version、status，供 Java 保存前复核；它不放进 `data` 的现有保存 DTO。
+
+版本字段目前是生成建议的依据，不代表已检查数据库当前版本。Java `saveDraft` 继续拒绝覆盖 CONFIRMED，但现有 SaveHealthPlanDraftRequest 尚无预期版本字段。后续联调必须核验计划归属、ID、周、DRAFT 状态及版本，并在保存时原子处理冲突；本次没有实现该持久化链路，也不能只取 `data` 就声称已安全更新目标版本。
+
+WeeklyPlan 是内部模型，scheduledWeekdays 为整数列表；**不能直接把 model_dump() 当成 Java 请求**。Runtime 在 READY 前调用 to_java_draft，data 才是 SaveHealthPlanDraftRequest 形状：
+
+| 内部 category | Java category |
+|---|---|
+| exercise | BODY |
+| mental_health | MENTAL |
+| nutrition | DIET |
+| sleep | SLEEP |
+| goal | GOAL |
+
+Java 大写类别可在内部模型入口显式归一化，未知值拒绝。scheduledWeekdays 转为逗号分隔字符串。每项数量和单位必填；数量采用 Decimal 校验，范围 0.01～999999.99、最多两位小数；标题最多150个 Java UTF-16 单元、单位最多20个；最多40项。缺失值不自动补造。Java 返回的计划需由调用方转换成内部 WeeklyPlan 后用作 previousPlan，当前没有 Java 响应适配器。
+
+无反馈检查比较可换算为分钟的运动总时长，BODY 不再被跳过；不认识的单位转人工审核。时长未增加**不证明强度、动作选择、分类语义或健康限制均安全**，这些仍依赖后续验证及用户确认。READY 仅表示当前审查和规则通过、可构造保存 DTO，不表示已保存、生效或完成临床安全验证。
+
+### 3.4 Skills 与资料状态
+
+当前六个目录为 exercise、nutrition、sleep、mental-health、weekly-planning、chronic-condition-support。两个 Agent 均已配置 CompositeBackend，将 /skills/ 映射到本地 app/skills，写入被禁止；临时状态与真实 Skills 文件分离。
+
+2026-11-27 修复旧下划线目录引用，运动 Skill 使用 ../../weekly-planning/references/missing-feedback-policy.md。test_skills.py 检查入口、元数据、显式内部 Markdown 路径和手工测试脚本路径存在性。文件存在性检查不能替代实际读取或行为验证。
+
+病种清单有20个主题、80份参考文件。清单状态 source_cross_checked / unreviewed / suspended 与临床审核、临床验证、模型行为验证相互独立。当前通用文件读取不等于已实现清单状态准入执行器，后续仍需处理暂停资料、适用人群及多病冲突。
+
+### 3.5 本次修复与验证（2026-11-27）
+
+- 修复完整计划上下文传递与目标周一致性。
+- 修复 exercise / BODY 别名绕过及未知类别默认零负荷问题。
+- 修复 Skills 目录引用并新增路径存在性检查。
+- 增加显式 Java DTO 转换与共享契约测试。
+- Python 离线回归：88项通过、1项真实调用测试跳过。
+- Java AgentPlanContractTest：1项通过；共享 JSON 通过实际 DTO 反序列化与 Bean Validation，无数据库连接。
+- 真实双 Agent Runtime 验收：2项通过（19.66秒），调用实际 DeepSeek 与本机 Qwen3Guard；观察到成功读取 Skills，覆盖聊天/记忆提取和无反馈计划/DTO 转换。使用虚构资料，无 Java 写库；不代表复杂健康场景全面验收。
+
+2026-11-27 后续配置进展：本地与远程 main 已核对一致，为 `cc178f0`。安全服务地址、模型、认证、超时和重试已统一使用 `GUARD_*` 配置，`.env.example` 已同步并跟踪；真实 `.env` 与 run.md 仍忽略。模板超时120秒，代码未配置时默认30秒。配置测试6项和中间件模拟测试11项本次重跑通过；用户报告的医疗护栏12项通过未在本次重跑，远程服务实际部署尚待验收。详见运行手册3.3、3.7节。
+
+按最新规划暂时冻结安全护栏模块，下一步开发 Checkpointer 会话持久化，当前未见应用接入；用户明确要求的审查缺陷修复仍按本次任务执行。Runtime HTTP 接口与 Java 集成、真实模型边界案例、清单准入及更完整的健康约束仍待完成，不将业务编排和安全校验整体宣称为完成。两份手册随代码维护，保留 run.md 的本地忽略选择。
+
+**2026-11-27 后续审查修复：**
+
+- `_parse_guard_response` 按方向校验完整文本：输入必须依次为 Safety、Categories 两行；输出还必须有第三行 Refusal（Yes / No）。仅容忍首尾空白、行内缩进及大小写差异，不忽略内部空行、重复字段或额外自由文本。
+- Safety 只接受 Safe / Controversial / Unsafe；Categories 必须为 None 或当前提示模板列出的风险类别，禁止空值、未知类别、重复类别和 None 混用。Safe 必须搭配 None，其余分类必须带风险类别；冲突一律返回 REVIEW / UNKNOWN 并记录解析错误。
+- 合法分类的业务映射保持不变：Safe → PASS；Controversial → REVIEW；Unsafe 输入 → REVIEW、输出 → REJECT。格式错误不会因首行 Safe 而放行；安全服务连续返回异常格式时有限重试，耗尽后 Runtime 返回 REVIEW。
+- 新增安全响应测试（现路径为 `tests/guardrails/test_guard_response.py`），通过模拟 HTTP 响应覆盖完整格式、矛盾分类、额外文本、Refusal 字段及中间件失败保护。风险类别集合与本项目输出提示共用定义。
+- `AgentPlanContractTest.java` 与共享 `agent-weekly-plan.json` 已和解析修复、回归测试一起加入暂存区，尚未创建提交或推送。远程 cc178f0 仍不包含新增文件，需后续提交这组变更。
+- 仅由 Git 暂存区导出的快照中，Python 离线回归 **149项通过、1项跳过**；Java `mvn -o -Dtest=AgentPlanContractTest clean test` **1项通过**。复用已安装工具和依赖，以占位配置运行，未复制真实 .env、虚拟环境或未跟踪测试文件；Java 清理快照编译产物后重新编译。
+
+这次未调用 DeepSeek、Qwen3Guard 或远程服务，先前的真实测试结果仍是历史记录。当前仅支持通过配置切换部署位置；Ollama HTTP 协议、Qwen 文本协议及业务映射仍在 llm_guard.py，更换协议或模型需要代码适配，本次未扩展为通用服务适配器架构。
+
+### 3.6 测试目录组织（2026-12-01）
+
+Agent 测试按功能分目录，保留现有用例和业务断言：
+
+```text
+healthpilot-agent/tests/
+├── guardrails/   # 安全模型、响应解析、中间件和安全回复
+├── intent/       # 意图规则与分类器
+├── planning/     # 周计划规则、生成和 Java 契约
+├── runtime/      # 业务编排与双 Agent 验收
+├── skills/       # Skills 元数据与引用检查
+├── shared/       # 共享计划数据、项目路径常量
+├── manual/       # inspect_skills.py 手工脚本
+├── __init__.py
+└── README.md
+```
+
+`plan_request` 与 `plan_data` 统一从 `tests.shared.plan_fixtures` 导入；项目路径由 `tests.shared.paths` 定义，避免测试移动后 Skills、Java 共享 JSON 定位失效。原手工入口 `tests.test_agent` 改为 `tests.manual.inspect_skills`。
+
+`pytest.ini` 默认选择 `not live`。真实服务用例标记 `live`，混合文件只标记相应函数；计划生成与 Runtime 用例保留原有 `RUN_LLM_TESTS` 环境开关。运行方式见运行手册3.5节和 [测试目录说明](../healthpilot-agent/tests/README.md)。
+
+本次全部235项正常收集，离线执行208项通过、27项真实服务用例排除。新增意图测试沿用工作区当前内容，此处结果不代表真实小模型识别已验收。没有调用真实模型、修改业务代码或重新运行 Java 服务；未更改现有暂存内容。
+
+### 3.7 意图识别与路由审查修复（2026-12-01）
+
+本次基于本地提交 `fd83e06` 修复三项 P2；没有重新查询远程提交。入口顺序保持为安全审查 → L1 规则 → 必要时 L2 小模型 → 路由 → 业务执行。健康聊天只复用同一请求范围内完全一致文本的输入审查；计划 Agent 仍审查完整 JSON。查询、画像更新及周复盘继续返回“业务服务暂未接入”。
+
+- L1 生成/调整只匹配封闭的健康计划对象和有限修饰；旅游、学习、工作计划、仅说“计划”或带不明对象的表达交给 L2，不因出现健康关键词就直接执行。明确的健康、运动、饮食、减肥等原有请求仍可由 L1 识别。
+- 纯否定规则改为完整的操作与对象匹配，移除任意尾部文本及连接词排除名单。“不用修改计划只解释一下原因”等额外请求交给 L2，明确的完整否定仍走 NO_ACTION；询问取消操作的问句也交给 L2。
+- 同周调整使用3.3节的独立 targetPlan 契约。计划内容和版本元数据完整传入 Agent；已确认或跨周目标在模型调用前拒绝，生成结果仍必须属于目标周。
+
+验证：默认离线回归 **324项通过、27项真实服务用例排除**。覆盖非健康计划在有/无计划参数时转交 L2 且不执行计划、否定后咨询继续进入聊天、同周调整、缺失/非法版本、CONFIRMED 拒绝、跨周拒绝、路由操作不一致及完整 JSON 重新审查。没有调用真实意图模型、DeepSeek、Qwen3Guard 或 Java 服务；真实分类准确率、模型遵循新增提示以及 Java 保存冲突处理仍待验证。未提交或修改暂存区，run.md 保持本地忽略。
+
+### 3.8 历史资料记录
+
+以下保留2026-11-26采集记录，其中“未接入”仅表示当时状态；当前实现以3.1～3.5节为准。资料来源核对不代表临床审核。
 
 2026-11-26 本地检查确认六个 Skill 各已有 SKILL.md、safety.md 和两份基础参考文件，共 24 份用户已有文件。现有 health_agent.py 尚未配置 Skills 加载；文件存在不等于运行接入已完成。
 
-2026-11-26 新增高血压、2 型糖尿病、慢性肾病首批扩展资料，各四份文件，位于 chronic_condition_support/references/conditions/。采用 WHO、NIH/NHLBI、NIH/NIDDK、CDC，完成来源身份/版本核实及跨机构内容对照，详见 [核对记录](research/chronic-condition-sources-2026-11-26.md)。仅支持限定范围通用生活注意与已有安排整理，不提供诊断、用药、个人阈值或统一复查周期；不代表临床审核或全病种覆盖。
+2026-11-26 新增高血压、2 型糖尿病、慢性肾病首批扩展资料，各四份文件，位于 chronic-condition-support/references/conditions/。采用 WHO、NIH/NHLBI、NIH/NIDDK、CDC，完成来源身份/版本核实及跨机构内容对照，详见 [核对记录](research/chronic-condition-sources-2026-11-26.md)。仅支持限定范围通用生活注意与已有安排整理，不提供诊断、用药、个人阈值或统一复查周期；不代表临床审核或全病种覆盖。
 
 2026-11-26 第二批新增血脂异常、痛风、脂肪性肝病、肥胖症、骨质疏松、骨关节炎六个资料包，共 24 份文件。累计九个病种、36 份参考文件；完成限定范围的来源与内容核对，详见 [第二批记录](research/chronic-condition-batch2-2026-11-26.md)。保留原 Skills 架构；旧来源和跨来源差异已标注。哮喘、慢阻肺、冠心病、心衰及卒中后管理资料尚待后续完成，复杂专科暂不开展。
 
 2026-11-26 第三批完成哮喘、慢阻肺、冠心病、心力衰竭、卒中后管理五项资料，共 20 份文件，累计 14 个病种/管理主题、56 份参考文件。此前第二批记录中的待办已在本批完成；复杂专科仍不开展。[第三批核对记录](research/chronic-condition-batch3-2026-11-26.md)记录 NHLBI/NHS 双轮核对、旧来源和不采用内容。保留个人监测频率，不能将每周产品反馈替代医学监测；心肺及卒中康复只整理已有专业安排，不自行制定处方。
-
-会话提出的加载方案是用 CompositeBackend 分离临时状态与 Skills 文件，将 Skills 目录映射到 `/skills/`，限制写入并避免暴露项目根目录及 .env。具体 API 须按安装版本核对。验收需看到实际读取 SKILL.md 的工具调用，不能只根据模型回答判断加载成功。
-
-### 3.5 开发进度与下一步
 
 2026-11-26 审查修复：正式计划统一为 Java 提供的周一起始自然周，ISO 星期 1—7；运动与综合规划共用 missing-feedback-policy.md，区分条件性草稿、暂停澄清及急性安全分流。资料准入统一使用 source_cross_checked / unreviewed / suspended，临床审核、临床验证及模型行为验证分别为 not_performed。清单版本 0.2.1。新增 [跨 Skill 验收案例](research/skills-contract-acceptance.md)，仅静态检查，行为验收尚未执行。Skills 加载器与 Java 接口未修改；未调用收费模型。两份手册已在本地更新，不代表已提交或已同步远程，run.md 原有忽略规则保留。
 
 
 2026-11-26 第四批根据用户新授权，增加甲减、甲亢、类风湿关节炎、慢性乙肝、乳腺癌治疗后随访支持、结直肠癌治疗后随访支持，共 24 份资料。当前累计 20 个病种/管理主题、80 份参考文件；清单版本 0.2.0（结构仍为 1.0.0）。这更新了此前暂不扩展专科的范围决定，但仅开放上述限定支持；透析/移植及活动性肿瘤治疗仍未覆盖。[第四批核对记录](research/chronic-condition-batch4-2026-11-26.md)列明跨机构核对、404 替代来源及旧版本限制。当前检查通过清单与路径完整性，不代表临床审核或运行加载完成。
 
-2026-11-26 增加 `chronic_condition_support/references/conditions/manifest.json`，登记现有 14 个资料包。`schema_version` 表示清单结构版本，`manifest_version`/`package_version` 表示项目清单/资料包版本，不是指南版本。每项包含 ID、中文名称、检索别名、核对日期/状态、适用与排除范围摘要及四份文件路径。`files` 路径相对于清单目录，`review_record` 相对于项目根目录。别名只用于检索，不自动推导诊断或替换医学名称；详细规则仍需读取 limitations 和 sources。`source_cross_checked` 不代表临床认证。
+2026-11-26 增加 `chronic-condition-support/references/conditions/manifest.json`，登记现有 14 个资料包。`schema_version` 表示清单结构版本，`manifest_version`/`package_version` 表示项目清单/资料包版本，不是指南版本。每项包含 ID、中文名称、检索别名、核对日期/状态、适用与排除范围摘要及四份文件路径。`files` 路径相对于清单目录，`review_record` 相对于项目根目录。别名只用于检索，不自动推导诊断或替换医学名称；详细规则仍需读取 limitations 和 sources。`source_cross_checked` 不代表临床认证。
 
 清单已完成 JSON 解析、ID 唯一性、目录覆盖及引用文件检查；未新增运行时加载代码。后续加载器应处理未知版本、缺失文件、暂停/未核对状态和不适用人群。新增或修改资料包时同步更新清单及 condition-index；当前未自动执行这些准入校验。
-
-| 步骤 | 当前状态 | 后续验收 |
-|---|---|---|
-| 05-3.2.1 FastAPI 骨架 | 代码已存在；会话有用户提供的成功启动日志 | 健康检查响应与代码一致 |
-| 05-3.2.2 DeepAgents + Skills | 模型基础调用曾由用户验证；六个 Skills 文件已存在，四批 20 个病种/管理主题资料已做限定范围核对；加载与行为验收未完成 | 实际读取 Skills，生成符合业务要求的计划 |
-| 05-3.2.3 结构化输出与安全校验 | 待开发 | Pydantic 计划 Schema 与关键安全约束通过验证 |
-| 05-3.2.4 Java 联调 | 待开发 | Java 调用 Agent、校验、保存 DRAFT、用户确认 |
-
-下一步继续 **05-3.2.2：完善并接入六个健康 Skills**，验证真实资料读取、多病冲突和缺失反馈处理。之后定义七天计划 Schema、校验输出，再建立 Java 调用接口。JAVA_SERVER_URL 配置存在不代表已经实现通信。Java 负责通知与持久化；本次仅增加参考资料和文档，未实现定时提醒或重新验证模型服务。
-
-### 3.6 资料来源与维护
-
-2026-11-25 根据会话《AI医疗项目规划》（ID：`6ae46934-2834-83ee-8cfe-9391a7fcabea`）本次接口返回的最近 5 轮及本地源码更新。会话包括用户提供的 Uvicorn 启动日志与 test_agent.py 模型回复；本次文档任务未重新启动服务或调用模型。
-
-长期维护固定使用 development.md 与 run.md。根目录 README 和 Agent README 仍含早期日/月计划等描述，后续应按现行每周反馈方案整理。

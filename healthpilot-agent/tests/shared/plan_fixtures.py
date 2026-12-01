@@ -21,3 +21,12 @@ def plan_data(week="2026-11-30", category="exercise", quantity=15):
             "targetQuantity": quantity, "targetUnit": "分钟", "sortOrder": 0,
         }],
     }
+
+
+def adjustment_request(**overrides):
+    request = plan_request(
+        "调整健康计划", operation="ADJUST",
+        targetPlan={"planId": 42, "version": 0, "status": "DRAFT", "plan": plan_data()},
+    )
+    request.update(overrides)
+    return request

@@ -136,6 +136,8 @@ def test_small_llm_intent(
         "不要生成健康计划。",
         "我不想修改之前的运动计划。",
         "不要记录我的体重。",
+        "不用修改计划",
+        "别再调整本周健康计划了",
     ],
 )
 def test_negative_intent(text, monkeypatch):
@@ -315,6 +317,12 @@ def test_precheck_rules(text, expected_rule):
         "不要生成健康计划，但可以给我一些运动建议。",
         "不要记录体重，同时帮我制定运动计划。",
         "我不想修改之前的运动计划，想了解运动损伤。",
+        "不用修改计划只解释一下原因",
+        "不要生成健康计划先告诉我为什么",
+        "不要记录体重我想了解睡眠",
+        "不用修改计划可以解释一下吗",
+        "不要生成这个东西",
+        "不用修改计划？",
     ],
 )
 def test_precheck_should_not_block(text):
