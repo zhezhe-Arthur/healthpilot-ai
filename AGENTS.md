@@ -4,7 +4,18 @@
 - 用户要求长期维护这两个文件：功能、接口、配置、依赖、部署或验证状态变化时，在同一次任务中同步更新相关手册。
 - `development.md` 记录架构、设计约束、实现进度和后续计划；`run.md` 记录环境、启动停止、验证命令和故障处理。保留第一章 Server、第二章 Docker 的结构。
 - 区分规划、已实现、已验证；历史验证不代表本次重新验证。不要把会话中的建议当作已落地代码。
-- 当前产品没有每日手动打卡，采用每周反馈与七天计划；Java 管理权限和持久化，Python 单 Agent + Skills 生成建议，计划由用户确认。
+- 当前产品没有每日手动打卡，采用每周反馈与七天计划；Java 管理权限和持久化，Python Runtime 分别调用 Health Agent 与 Weekly Plan Agent，结合六个 Skills 生成建议，计划由用户确认。
 - 规划来源会话：AI医疗项目规划（`6ae46934-2834-83ee-8cfe-9391a7fcabea`）。2026-11-25 已读取接口提供的最近 5 轮；需要更早决策时继续核实，不能宣称已读取完整历史。
-- 当前下一步为 05-3.2.1：FastAPI Agent 服务骨架；后续依次接入 DeepAgents + 五种 Skills、结构化输出与安全校验、Java 联调。
+- 当前已有双 Agent Runtime、Skills 加载、计划 Schema 和安全中间件。2026-11-27 修复完整请求上下文、目标周校验、分类归一化、Skills 路径和 Java DTO 转换。FastAPI 仍只有 /health，Java 联调与完整安全验收尚未完成。
+- run_weekly_plan 接收 WeeklyPlanRequest，调用方必须提供 mode、weekStartDate、confirmedProfile、healthGoals，以及模式要求的反馈/历史计划；READY 的 data 是显式转换后的 Java 草稿 DTO。不要直接提交内部 WeeklyPlan.model_dump()。
+- 2026-12-01 意图审查修复：L1 只直接执行明确健康计划对象；纯否定只匹配完整取消表达，附带请求交给 L2。同周草稿调整使用 operation=ADJUST、mode=MANUAL 及 targetPlan（planId、version、status=DRAFT、plan），previousPlan 仍必须早于目标周。READY 的 adjustment_target 保留调整依据；Java 保存前的归属/状态/版本复核与联调尚未完成，详见两份手册。
+- Python 离线回归与真实模型测试分开执行；真实验证需 DeepSeek 与 Qwen3Guard，使用虚构资料。不得以时长未增加推断强度、动作或健康限制均安全。具体命令与结果记录在两份手册第三章。
+- Agent 测试按功能放在 tests/guardrails、intent、memory、planning、runtime、skills，共享数据放 tests/shared，手工脚本放 tests/manual。pytest 默认排除 live 标记；新增真实服务测试应标记 live。目录和运行命令见 healthpilot-agent/tests/README.md。
+- 2026-11-27 配置重构已到 cc178f0，统一使用 GUARD_* 环境配置。安全护栏按规划暂时冻结；2026-12-03 工作区已接入内存 Checkpointer 和安全状态指针，数据库持久化、远程安全服务实际联调仍待验证。保留 .env 忽略、.env.example 跟踪及 run.md 本地忽略规则。
+- 短期记忆集成测试保留真实 InMemorySaver、安全状态准备/提交及恢复逻辑；仅 Mock Agent 单元测试显式使用 tests/shared/checkpoint_fixtures.py，不全局模拟 Checkpoint。2026-12-03 旧测试适配未修改生产代码，三目录离线回归236项通过、15项真实服务测试排除，详情见两份手册。
+- 2026-12-03 L2 classifier 内部已贯通 history 参数（ContextMessage 列表）；纯否定优先，有历史时由模型判断是否仍需澄清，仅保留 _build_prompt 构造消息。较早独立回归128项通过、11项真实模型测试排除为历史记录；上层接入已由下述最终集成完成。
+- 2026-12-03 多轮最终集成：run_request 以会话 RLock 覆盖安全历史读取、L2 分类、路由、执行与提交；通过 history_loader 惰性加载，L1 明确命中不读取分类历史。仅使用 load_safe_conversation_context，读取失败停止；非空历史经 require_context_pass 审查，安全异常按原类型处理，不回退最新物理状态。新会话及显式空历史不重复加载。
+- 安全指针提交必须来自本次 invoke 的完整 Checkpoint 事件，核对明确 ID、会话、命名空间、内容及完成状态，禁止用最新物理状态替代。失败无有效业务数据；有安全指针时恢复该分支，无指针时清理未提交状态后重新执行。分类历史窗口仍为最近6条普通用户/助手消息、单条1000字符、合计3000字符；指针不证明全部 Agent State 已审查。
+- 本轮七目录离线验收收集511项，484通过、0失败、27项live排除，7.02秒。新增41项；旧四文件65项均通过。未运行真实模型、数据库或Java联调；集成验收阶段未执行暂存或提交，后续提交由用户另行授权。进程内状态、锁、会话归属授权及持久化边界见两份手册；Mock Agent fixture 仅显式隔离状态边界，真实集成继续使用独立 InMemorySaver。
+- 本轮用户授权的审查修复要求完整校验安全响应，重复/冲突字段或额外文本不得因首行 Safe 放行。Java 契约测试及共享 JSON 必须一起跟踪；最新离线快照验收见两份手册，不能视为真实模型重新验收。
 - 文档不写入真实密码、API Key、JWT 或用户健康数据。保留用户已有改动与 Git 跟踪选择，不自动提交。

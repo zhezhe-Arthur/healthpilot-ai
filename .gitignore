@@ -1,2 +1,21 @@
 # 本地测试账号配置
 /account_test.json
+/docs/run.md
+
+# Python 虚拟环境
+healthpilot-agent/.venv/
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# Python 本地环境配置（包含 API Key）
+.env
+.env.*
+!.env.example
+
+# PyCharm
+.idea/
+
+# Java Maven 编译产物
+**/target/

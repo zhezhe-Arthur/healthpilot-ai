@@ -1,6 +1,6 @@
 # HealthPilot AI 开发手册
 
-> 版本：v1.4 · 2026-12-01
+> 版本：v1.7 · 2026-12-03
 > 范围：第一章 Server（Java 服务）；第二章 Docker（WSL2、Docker Desktop、OpenSandbox）；第三章 HealthPilot-agent（Python AI 服务）
 > 本手册记录**项目开发架构、设计约束、实现状态及技术原理**。日常启动与故障处理见《HealthPilot AI 运行手册》。
 
@@ -255,7 +255,7 @@ osb sandbox create
 
 - **Health Agent**：自然对话，经公共安全中间件审查后返回；随后提取待确认记忆。候选记忆单独审查，提取失败不破坏已完成的聊天回复。
 - **Weekly Plan Agent**：读取计划请求上下文和 Skills，使用 ToolStrategy(WeeklyPlan) 生成结构化候选计划。
-- **Runtime**：请求校验、目标周核对、确定性业务规则及 Java DTO 转换。安全服务重试耗尽返回 REVIEW，不放行。
+- **Runtime**：安全历史惰性加载、组合上下文审查、L1/L2 路由、同会话串行执行及本次执行 Checkpoint 提交；同时负责计划请求校验、目标周核对、确定性业务规则及 Java DTO 转换。安全服务重试耗尽返回 REVIEW，不放行。
 - **Java**：负责用户授权、已确认画像和历史计划的可信来源、最终校验、保存 DRAFT 与用户确认。Python 不直接写业务数据库。
 
 两个入口都配置 Skills 与 SafetyMiddleware，禁用通用子 Agent；不是由一个 Agent 自动委派另一个。FastAPI 当前仍只有 GET /health，尚未暴露 Runtime 业务接口或完成 Java 服务间调用。OpenSandbox 尚未接入这条链路。
@@ -270,11 +270,17 @@ osb sandbox create
 | app/agent/weekly_plan_agent.py | 七天计划 Agent、结构化输出和规划提示 |
 | app/schemas/health_plan.py | WeeklyPlanRequest、DraftPlanTarget、内部 WeeklyPlan、分类枚举和 to_java_draft |
 | app/schemas/health_memory.py | 记忆候选 Schema |
+| app/memory/checkpointer.py | Health Agent 的进程内 InMemorySaver、会话 ID 与执行配置 |
+| app/memory/safe_checkpoint.py | 安全指针、会话锁、执行起点恢复、本次执行事件捕获及指定快照核验后提交 |
+| app/memory/context_loader.py | 历史消息过滤与长度限制、按已提交安全指针读取上下文 |
+| app/memory/context_guard.py | 对安全历史窗口与当前输入进行组合安全审查 |
 | app/middleware/safety_middleware.py | 对话及结构化计划的输入/输出审查 |
 | app/guardrails/llm_guard.py | Qwen3Guard 调用、结果解析、有限重试 |
 | app/guardrails/plan_guard.py | 七天覆盖、排序唯一、目标周一致、无反馈时长比较 |
 | tests/planning/test_plan_contract.py | 上下文传递、分类绕过、保存边界及共享契约回归 |
 | tests/runtime/test_plan_adjustment.py | 同周草稿调整、状态/版本字段、操作匹配及完整上下文审查回归 |
+| tests/runtime/test_context_runtime.py | 真实内存状态下的多轮编排、失败恢复、并发及提交归属验证 |
+| tests/memory/test_execution_checkpoint.py | 本次执行事件和物理快照一致性、错误归属及未完成状态拒绝 |
 | tests/runtime/test_runtime_live.py | 使用虚构资料的真实双入口验收，默认不运行 |
 
 DeepSeek 配置读取 app/config.py，默认模型标识 deepseek-flash；此处仅记录项目配置，不将别名永久绑定厂商版本。requirements.txt 尚未锁版本。
@@ -337,7 +343,7 @@ Java 大写类别可在内部模型入口显式归一化，未知值拒绝。sch
 
 2026-11-27 后续配置进展：本地与远程 main 已核对一致，为 `cc178f0`。安全服务地址、模型、认证、超时和重试已统一使用 `GUARD_*` 配置，`.env.example` 已同步并跟踪；真实 `.env` 与 run.md 仍忽略。模板超时120秒，代码未配置时默认30秒。配置测试6项和中间件模拟测试11项本次重跑通过；用户报告的医疗护栏12项通过未在本次重跑，远程服务实际部署尚待验收。详见运行手册3.3、3.7节。
 
-按最新规划暂时冻结安全护栏模块，下一步开发 Checkpointer 会话持久化，当前未见应用接入；用户明确要求的审查缺陷修复仍按本次任务执行。Runtime HTTP 接口与 Java 集成、真实模型边界案例、清单准入及更完整的健康约束仍待完成，不将业务编排和安全校验整体宣称为完成。两份手册随代码维护，保留 run.md 的本地忽略选择。
+2026-11-27 当时规划为暂时冻结安全护栏模块，下一步开发 Checkpointer 会话持久化；2026-12-03 工作区已有进程内短期记忆及安全状态管理，见3.8节。Runtime HTTP 接口与 Java 集成、真实模型边界案例、清单准入及更完整的健康约束仍待完成，不将业务编排和安全校验整体宣称为完成。两份手册随代码维护，保留 run.md 的本地忽略选择。
 
 **2026-11-27 后续审查修复：**
 
@@ -358,6 +364,7 @@ Agent 测试按功能分目录，保留现有用例和业务断言：
 healthpilot-agent/tests/
 ├── guardrails/   # 安全模型、响应解析、中间件和安全回复
 ├── intent/       # 意图规则与分类器
+├── memory/       # Checkpointer、上下文与安全会话状态
 ├── planning/     # 周计划规则、生成和 Java 契约
 ├── runtime/      # 业务编排与双 Agent 验收
 ├── skills/       # Skills 元数据与引用检查
@@ -383,9 +390,67 @@ healthpilot-agent/tests/
 
 验证：默认离线回归 **324项通过、27项真实服务用例排除**。覆盖非健康计划在有/无计划参数时转交 L2 且不执行计划、否定后咨询继续进入聊天、同周调整、缺失/非法版本、CONFIRMED 拒绝、跨周拒绝、路由操作不一致及完整 JSON 重新审查。没有调用真实意图模型、DeepSeek、Qwen3Guard 或 Java 服务；真实分类准确率、模型遵循新增提示以及 Java 保存冲突处理仍待验证。未提交或修改暂存区，run.md 保持本地忽略。
 
-### 3.8 历史资料记录
+### 3.8 短期记忆测试适配（2026-12-03）
 
-以下保留2026-11-26采集记录，其中“未接入”仅表示当时状态；当前实现以3.1～3.5节为准。资料来源核对不代表临床审核。
+以下为本日较早阶段记录；最终集成与本轮完整回归见3.10节。
+
+本次基于本地 `3f46161` 及用户已有的未提交 Checkpointer 实现，仅修改测试与文档。`run_health_chat` 已要求 Agent 提供真实 Checkpointer，支持 thread_id、安全状态恢复、成功提交以及失败后保留原安全指针。Health Agent 使用 InMemorySaver；注册表与会话锁也在进程内，重启后状态丢失，尚不是数据库持久化或跨进程会话服务。历史上下文读取已实现，不代表 L2 已接入完整对话历史。
+
+旧测试按职责适配：
+
+- `test_request_runtime.py`、`test_request_safety.py` 使用真实执行图、SafetyMiddleware、每个用例独立的 InMemorySaver 与 SafeCheckpointRegistry，仅模拟模型。成功回复断言安全指针对应真实消息；输出拒绝时断言物理状态存在但安全指针未提交。直接调用 Agent 的测试显式传入 thread_id 配置。
+- `test_runtime.py` 与 `test_safety_response.py` 的 Mock Agent 单元测试显式引用 `tests/shared/checkpoint_fixtures.py`，仅隔离 prepare_safe_execution / commit_agent_checkpoint。未设置全局或自动启用的状态模拟；新增调用断言，避免仅因状态准备提前失败而误判异常分支通过。
+- `test_safe_session.py` 及其他 `tests/memory/` 文件保持本次开始时内容，实际验证保存、恢复、未提交状态隔离、安全指针与会话锁。真实模型测试的 RecordingAgent 同步转发 config、checkpointer、get_state；已用离线模型及真实 InMemorySaver 验证两轮历史保留。
+
+当前工作区最初复现为四文件 **17失败、48通过**：用户已在安全测试 fixture 中加入 Checkpointer，但其直接调用还缺少会话配置，因此与先前18失败的记录不同。修复后四文件 **65通过**；指定的 `tests/memory/ tests/runtime/ tests/guardrails/` 回归 **236通过、15项真实服务测试排除**，达到本轮目标。未运行其他目录的完整回归，也未调用真实模型、Java 或数据库；2026-12-01 的324项结果仍为历史记录。本次未修改生产业务代码、安全检查或暂存区，未提交。
+
+### 3.9 L2 历史上下文传递（2026-12-03）
+
+以下为 L2 独立修复阶段记录；上层接入已在后续3.10节完成。
+
+本轮只接通 classifier.py 内部的 history 参数，不修改 resolver.py、router.py 或 runtime.py。调用链为 `classify_with_small_llm(user_text, history=...)` → `_precheck_intent(user_text, has_history=bool(history))` → `_call_intent_model(user_text, history=...)` → `_build_prompt(user_text, history=...)` → Ollama 请求。HTTP 协议、模型配置、响应校验和重试策略保持原有逻辑。
+
+history 接受 `list[ContextMessage] | None`，由调用方提供；`None` 和空列表表示没有历史。纯否定优先处理，即使有历史也不执行用户拒绝的操作。依赖上下文的表达仅在无历史时直接要求澄清；有历史时交给模型判断，仍可返回 UNKNOWN / requires_clarification。提示词中的“那就改成20分钟吧”示例明确限定为无历史场景。
+
+复用已有 `_build_prompt`：系统规则单独放在 system 消息中，历史与当前输入作为 user 消息里的 JSON 数据，current_input 才是本次分类目标。删除重复的 build_intent_messages 和 json 导入。历史仅为参考，不代表业务权限或计划存在；上层自动读取已提交安全历史并传入 L2 尚未接入，本次不推进该步骤。
+
+验证：`tests/intent/` **128项通过、11项真实模型测试排除**；适配参数的 `test_request_runtime.py`、`test_request_safety.py` **32项通过**。新增14项离线用例检查实际构造的 HTTP 请求，包括有/无历史、纯否定、否定后咨询、当前话题、模型仍需澄清、重试保留历史，以及 JSON 转义和系统消息分离。传输层使用模拟响应，不代表真实 Qwen 已正确理解历史或抵御提示注入。本轮未运行其他目录、未调用真实模型，暂存区保持不变。
+
+### 3.10 多轮会话最终集成与离线验收（2026-12-03）
+
+复用已有 Checkpointer、SafeCheckpointRegistry、Context Loader、Context Guard 和 Resolver，未引入新的 Agent、L3 或安全模型。`run_request` 先创建或规范化 thread_id，再以该会话的 RLock 覆盖输入审查、历史读取、分类、业务路由、Agent 执行及安全状态提交。内层 Loader 和 Chat 重入同一锁，不会在分类与执行之间留下并发窗口；不同会话使用独立锁。
+
+当前请求链路：
+
+1. 当前输入先通过原有安全审查。L1 明确匹配时直接路由，不加载分类历史。
+2. L1 未确定时，Resolver 调用 `history_loader`。新建会话直接提供空历史；已有会话的 `_load_intent_history` 只使用 `load_safe_conversation_context`，从注册表指定的已提交 Checkpoint 读取，禁止回退最新物理状态。
+3. 读取失败终止请求；非空历史经 `require_context_pass` 与当前输入组合审查后进入 L2。安全拒绝及安全服务异常分别保留原有回复策略，不被通用意图异常覆盖。显式 `history=[]` 不触发二次加载，分类重试保留同一份历史；当前纯否定仍优先。
+4. 健康咨询从同一安全 Checkpoint 恢复。`invoke_checkpointed_agent` 捕获本次调用的 `values` / `checkpoints` 事件，要求终态完整、输出一致、会话及命名空间一致，并且 Checkpoint 不是原执行起点。
+5. `commit_agent_checkpoint` 使用本次事件携带的明确配置重新读取快照，核对 ID、会话、命名空间、内容和待执行任务后更新指针；不查询最新物理分支。没有有效回复、输出审查失败或提交失败均不返回有效业务数据。健康记忆候选仍单独提取和审查，失败不破坏已完成的安全回复。
+
+输出被拒绝时保留原安全指针，后续分类及执行均跳过该轮。没有任何已提交安全指针时，分类历史为空，执行前沿用既有规则清除该会话未提交的物理状态，从干净状态开始。清理失败同样停止业务。计划生成与调整继续使用既有请求契约，完整 JSON 仍由计划 Agent 的中间件重新审查。
+
+本轮确认并修复的缺陷：Runtime 未接入历史加载（基线7项失败）；会话锁仅覆盖 Chat 执行，无法保证分类与执行使用同一历史；提交函数读取最新物理状态，可能把其他分支当成本次成功结果；历史安全异常接入通用意图异常处理后会丢失原安全处置。本轮为后3项补充可执行回归，并保留现有业务断言。
+
+自动化验收：基线 **436 passed、7 failed、27 deselected**；最终按用户指定的七目录命令收集 **511项**，**484 passed、0 failed、27 deselected，7.02秒**。新增41项离线用例（Runtime 25项、执行 Checkpoint 15项、显式空历史1项）；旧四文件65项均在本次完整回归中通过，此前报告的18项失败未复现。27项均因 `live` 标记排除，详见运行手册3.5节。
+
+集成测试使用每例独立的真实 InMemorySaver / SafeCheckpointRegistry、实际执行图、安全中间件和状态恢复，模型输出及外部安全服务响应为模拟。新增并发测试验证同一会话第二次分类能看到第一次提交的历史、不同会话可以同时分类，以及异常后锁可由另一线程取得。另实际制造“其他分支较新”的 Checkpoint，确认安全指针和后续恢复仍属于本次成功分支。仅 Mock Agent 单元测试显式隔离状态边界；未全局绕过安全检查，未删除旧测试。
+
+保留边界：
+
+- 分类上下文沿用最近6条普通用户/助手消息、单条1000字符、合计3000字符的过滤与截断规则；传入的是完整的选定窗口，不是无限历史。工具调用、工具结果及其他 Agent State 不在该组合审查范围内，安全指针不代表整个 State 已审查。
+- InMemorySaver、注册表和会话锁仅在单进程内有效，重启丢失，尚无跨进程协调、数据库持久化、会话清理或锁回收。进入生产多进程前需要解决这些问题；本轮不实现数据库 Checkpointer。
+- thread_id 不是授权凭证；Java 仍须验证会话归属及业务权限。计划状态、版本和保存冲突仍待 Java 联调，FastAPI 仍只有 /health。
+- 直接 `run_health_chat` 不经过意图分类；统一多轮入口为 `run_request`。当前强一致性要求写入方使用统一会话锁；不能把直接操作 Checkpointer 的外部写入视为已协调的业务提交。
+- 真实 Ollama、DeepSeek、Qwen3Guard、远程配置和真实模型对历史的理解均未重新验证。此次通过证明离线编排与状态管理契约，不代表真实模型能力或完整医疗安全验收。
+
+未新增依赖，集成验收阶段助手未执行暂存、提交或推送。开始时 HEAD 为3f46161，收尾发现仓库由其他操作新增4ac1151，已包含本轮多数集成代码及测试；保留该变化和用户已有改动，不回退或重写提交。该提交也跟踪了基线日志，已保留原文件；run.md 继续本地忽略。
+
+后续按用户明确授权整理本地提交：纳入剩余 Runtime 注释整理、开发手册、维护约定、测试说明和 .gitignore 规则；run.md 保持本地维护，既有 Maven target 编译产物改动保留在工作区。此次提交整理未改变业务逻辑，沿用上述484项通过的回归结果，未重新运行模型或推送远程。
+
+### 3.11 历史资料记录
+
+以下保留2026-11-26采集记录，其中“未接入”仅表示当时状态；当前实现以3.1～3.10节为准。资料来源核对不代表临床审核。
 
 2026-11-26 本地检查确认六个 Skill 各已有 SKILL.md、safety.md 和两份基础参考文件，共 24 份用户已有文件。现有 health_agent.py 尚未配置 Skills 加载；文件存在不等于运行接入已完成。
 

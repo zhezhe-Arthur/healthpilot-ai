@@ -6,9 +6,9 @@
 |---|---|
 | `guardrails/` | 安全模型配置、响应解析、中间件、降级回复及真实安全模型用例 |
 | `intent/` | 意图规则、分类器模拟测试和真实小模型用例 |
-| `memory/` | 真实内存 Checkpointer、上下文过滤、安全指针及会话恢复/隔离 |
+| `memory/` | 真实内存 Checkpointer、上下文过滤、安全指针、会话恢复/隔离及执行快照归属 |
 | `planning/` | 周计划规则、生成及 Python / Java 保存契约 |
-| `runtime/` | Runtime 编排、同周草稿调整契约及真实双 Agent 验收 |
+| `runtime/` | Runtime 编排、多轮上下文与并发、同周草稿调整契约及真实双 Agent 验收 |
 | `skills/` | Skills 元数据和内部引用路径检查 |
 | `shared/` | 共享计划数据、项目路径及显式启用的 Mock Checkpoint fixture，不放测试用例 |
 | `manual/` | 手工调用脚本，不由 pytest 自动执行 |
@@ -23,6 +23,9 @@ python -m pytest -q
 python -m pytest tests/guardrails -q
 python -m pytest tests/intent -q
 python -m pytest tests/planning tests/runtime -q
+
+# 多轮集成完整离线回归
+python -m pytest tests/intent/ tests/memory/ tests/runtime/ tests/guardrails/ tests/planning/ tests/skills/ tests/shared/ -v -s --tb=short --durations=10
 
 # 仅检查全部用例能否被收集，不执行模型调用
 python -m pytest --collect-only -q -m ''
@@ -53,6 +56,12 @@ python -m tests.manual.inspect_skills
 新增测试放入对应功能目录。真实网络调用必须标记 `live`；混合文件只标记真实调用函数，不排除同文件中的离线用例。共享数据从 `tests.shared.plan_fixtures` 导入，共享路径从 `tests.shared.paths` 导入，不从其他测试文件借用辅助函数。
 
 短期记忆集成测试必须使用真实执行图及每例独立的 InMemorySaver / SafeCheckpointRegistry。仅 Mock Agent 业务单元测试可以显式引用 `tests.shared.checkpoint_fixtures.mock_checkpoint`；不得全局或自动启用，避免掩盖真实保存、恢复与安全提交问题。
+
+2026-12-03 最终集成：完整回归收集 **511项，484通过、0失败、27项live排除，7.02秒**。新增 `runtime/test_context_runtime.py` 25项、`memory/test_execution_checkpoint.py` 15项，以及显式空历史1项。旧四文件65项在本次完整回归中均通过。27项排除分别为意图11、真实安全审查9、真实中间件4、真实Runtime2、真实计划1；未调用真实模型，全部使用虚构内容。
+
+新增集成验证采用真实保存、恢复、组合审查流程和会话锁，仅替换模型及外部安全服务响应；检查历史实际进入分类HTTP请求、拒绝后恢复、安全提交失败、同会话一致性、跨会话并行，以及其他分支写入更新状态时仍只提交本次执行快照。单元测试的显式状态fixture现在还隔离 `invoke_checkpointed_agent`；包装真实Agent时应转发 `stream_mode` 并保留其执行事件。安全指针不意味着工具消息或整个Agent State已审查，历史窗口和持久化限制见两份手册。
+
+以下为本轮之前的分阶段验证记录，不代替上述完整回归：
 
 2026-12-03：四个旧业务/安全测试文件65项通过；`python -m pytest tests/memory/ tests/runtime/ tests/guardrails/ -q --tb=short` 为236项通过、15项真实服务测试排除。未修改 memory 测试及生产逻辑，未调用真实模型或数据库；未重新运行其他目录。
 
