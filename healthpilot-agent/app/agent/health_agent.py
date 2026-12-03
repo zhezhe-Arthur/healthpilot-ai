@@ -25,6 +25,8 @@ from app.schemas.health_memory import (
 )
 from app.middleware.safety_middleware import SafetyMiddleware
 
+from app.memory.checkpointer import health_checkpointer
+
 
 # 专业 Skills 所在目录
 SKILLS_DIR = Path(__file__).resolve().parents[1] / "skills"
@@ -91,6 +93,7 @@ health_agent = create_deep_agent(
     system_prompt=SYSTEM_PROMPT,
     backend=backend,
     skills=["/skills/"],
+    checkpointer=health_checkpointer,
     permissions=[
         FilesystemPermission(
             operations=["write"],

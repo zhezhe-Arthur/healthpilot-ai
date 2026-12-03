@@ -9,6 +9,8 @@ from langchain_core.messages import (
 )
 
 from app import runtime
+from app.memory.checkpointer import build_thread_config
+from tests.shared.checkpoint_fixtures import mock_checkpoint
 from tests.shared.plan_fixtures import plan_request
 
 from app.middleware.safety_middleware import (
@@ -95,6 +97,7 @@ def mock_guard_result(decision):
 def test_health_chat_ready(
     monkeypatch,
     chat_agent,
+    mock_checkpoint,
 ):
     """正常聊天应该返回 READY。"""
 
@@ -118,12 +121,21 @@ def test_health_chat_ready(
     assert result.memory_candidates == []
 
     chat_agent.invoke.assert_called_once()
+    assert chat_agent.invoke.call_args.kwargs["config"] == build_thread_config(result.thread_id)
+    prepare, commit = mock_checkpoint
+    prepare.assert_called_once_with(chat_agent, result.thread_id, registry=runtime.safe_checkpoint_registry)
+    commit.assert_called_once_with(
+        chat_agent, result.thread_id,
+        checkpoint={"config": build_thread_config(result.thread_id)},
+        registry=runtime.safe_checkpoint_registry,
+    )
 
     print("\n正常健康对话：READY")
 
 
 def test_health_chat_empty_answer(
     monkeypatch,
+    mock_checkpoint,
 ):
     """未生成有效回复时不能返回 READY。"""
 
@@ -151,13 +163,16 @@ def test_health_chat_empty_answer(
 
     assert result.status == "REVIEW"
     assert result.data is None
+    assert result.messages == ["未获得有效的对话回复"]
+    agent.invoke.assert_called_once()
+    mock_checkpoint[1].assert_not_called()
 
     memory.assert_not_called()
 
     print("\n空回复：成功拦截")
 
 
-def test_health_chat_agent_error():
+def test_health_chat_agent_error(mock_checkpoint):
     """Agent 执行异常时统一返回 REVIEW。"""
 
     agent = Mock()
@@ -173,6 +188,8 @@ def test_health_chat_agent_error():
 
     assert result.status == "REVIEW"
     assert result.data is None
+    agent.invoke.assert_called_once()
+    mock_checkpoint[1].assert_not_called()
 
     print("\nHealth Agent 执行异常：REVIEW")
 
@@ -196,6 +213,7 @@ def test_runtime_safety_exception(
     agent_type,
     stage,
     decision,
+    mock_checkpoint,
 ):
     """保留安全中间件的真实决策。"""
 
@@ -222,6 +240,8 @@ def test_runtime_safety_exception(
     assert result.status == decision
     assert result.data is None
     assert result.memory_candidates == []
+    agent.invoke.assert_called_once()
+    mock_checkpoint[1].assert_not_called()
 
     print(
         f"\nAgent：{agent_type}"
@@ -234,7 +254,7 @@ def test_runtime_safety_exception(
     "agent_type",
     ["chat", "plan"],
 )
-def test_runtime_safety_service_error(agent_type):
+def test_runtime_safety_service_error(agent_type, mock_checkpoint):
     """安全服务重试耗尽后统一返回 REVIEW。"""
 
     agent = Mock()
@@ -258,6 +278,9 @@ def test_runtime_safety_service_error(agent_type):
 
     assert result.status == "REVIEW"
     assert result.data is None
+    assert "暂时不可用" in result.messages[0]
+    agent.invoke.assert_called_once()
+    mock_checkpoint[1].assert_not_called()
 
     print(
         f"\n{agent_type} 安全服务不可用：REVIEW"
@@ -271,6 +294,7 @@ def test_runtime_safety_service_error(agent_type):
 def test_memory_extraction_success(
     monkeypatch,
     chat_agent,
+    mock_checkpoint,
 ):
     """候选记忆通过安全审查后正常返回。"""
 
@@ -316,6 +340,8 @@ def test_memory_extraction_success(
     )
 
     assert result.status == "READY"
+    chat_agent.invoke.assert_called_once()
+    mock_checkpoint[1].assert_called_once()
 
     assert result.memory_candidates == [
         candidate_data
@@ -333,6 +359,7 @@ def test_memory_extraction_success(
 def test_memory_extraction_failure(
     monkeypatch,
     chat_agent,
+    mock_checkpoint,
 ):
     """记忆提取失败不影响正常聊天。"""
 
@@ -352,6 +379,8 @@ def test_memory_extraction_failure(
     )
 
     assert result.status == "READY"
+    chat_agent.invoke.assert_called_once()
+    mock_checkpoint[1].assert_called_once()
     assert result.data == "建议保持规律作息。"
     assert result.memory_candidates == []
     assert result.messages
@@ -371,6 +400,7 @@ def test_memory_guard_failure(
     monkeypatch,
     chat_agent,
     guard_result,
+    mock_checkpoint,
 ):
     """候选记忆审查失败时丢弃记忆。"""
 
@@ -399,6 +429,8 @@ def test_memory_guard_failure(
     )
 
     assert result.status == "READY"
+    chat_agent.invoke.assert_called_once()
+    mock_checkpoint[1].assert_called_once()
     assert result.data == "建议保持规律作息。"
     assert result.memory_candidates == []
     assert result.messages

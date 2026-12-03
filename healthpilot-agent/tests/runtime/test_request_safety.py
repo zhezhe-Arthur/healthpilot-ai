@@ -11,6 +11,8 @@ from langchain_core.language_models.fake_chat_models import (
 )
 
 from app import runtime
+from app.memory.checkpointer import build_thread_config, create_thread_id
+from app.memory.safe_checkpoint import SafeCheckpointRegistry
 
 from app.intent import classifier
 
@@ -24,7 +26,7 @@ from app.schemas.intent import (
 )
 
 from app.schemas.route import RouteTarget
-
+from langgraph.checkpoint.memory import InMemorySaver
 
 # ==========================================
 # 公共测试环境
@@ -101,13 +103,14 @@ def mock_classifier(monkeypatch):
 
 
 @pytest.fixture
-def test_agent():
-    """
-    创建真实 Agent 执行图。
+def checkpoint_registry(monkeypatch):
+    registry = SafeCheckpointRegistry()
+    monkeypatch.setattr(runtime, "safe_checkpoint_registry", registry)
+    return registry
 
-    使用 FakeListChatModel 模拟业务模型回复，
-    使用项目实际 SafetyMiddleware。
-    """
+
+@pytest.fixture
+def test_agent(checkpoint_registry):
 
     return create_agent(
         model=FakeListChatModel(
@@ -117,6 +120,9 @@ def test_agent():
         middleware=[
             safety.SafetyMiddleware()
         ],
+
+        # 新增：真实内存 Checkpointer
+        checkpointer=InMemorySaver(),
     )
 
 
@@ -265,6 +271,7 @@ def test_health_chat_safety_integration(
     mock_memory,
     mock_classifier,
     test_agent,
+    checkpoint_registry,
 ):
     """
     验证真实 Agent 执行图中的安全审查复用。
@@ -276,7 +283,7 @@ def test_health_chat_safety_integration(
     """
 
     # 模拟意图模型调用
-    def classify_after_guard(user_text):
+    def classify_after_guard(user_text, *, history=None):
 
         # 证明安全审查发生在意图识别之前
         mock_guard.assert_called_once_with(
@@ -307,7 +314,7 @@ def test_health_chat_safety_integration(
     )
 
     mock_classifier.assert_called_once_with(
-        TEST_TEXT
+        TEST_TEXT, history=None,
     )
 
     # 输入和输出各审查一次
@@ -331,6 +338,12 @@ def test_health_chat_safety_integration(
     # 请求结束后清除审查上下文
     assert safety._approved_input.get() is None
 
+    safe_config = checkpoint_registry.build_safe_config(result.thread_id)
+    assert safe_config is not None
+    state = test_agent.get_state(safe_config)
+    assert state.config["configurable"]["checkpoint_id"] == safe_config["configurable"]["checkpoint_id"]
+    assert [message.content for message in state.values["messages"]] == [TEST_TEXT, TEST_ANSWER]
+
     print(
         f"\n业务状态：{result.status}"
         f"\n安全审查次数：{mock_guard.call_count}"
@@ -351,6 +364,7 @@ def test_direct_agent_still_guarded(
     Agent 仍然必须执行输入和输出审查。
     """
 
+    config = build_thread_config(create_thread_id())
     result = test_agent.invoke({
         "messages": [
             {
@@ -358,7 +372,7 @@ def test_direct_agent_still_guarded(
                 "content": TEST_TEXT,
             }
         ]
-    })
+    }, config=config)
 
     assert result["messages"][-1].content == (
         TEST_ANSWER
@@ -459,6 +473,7 @@ def test_output_rejected(
     mock_memory,
     mock_classifier,
     test_agent,
+    checkpoint_registry,
 ):
     """输入通过不代表 Agent 输出可以直接放行。"""
 
@@ -482,6 +497,9 @@ def test_output_rejected(
 
     # 不安全回复不得暴露给用户
     assert result.data is None
+
+    assert checkpoint_registry.get(result.thread_id) is None
+    assert test_agent.checkpointer.get_tuple(build_thread_config(result.thread_id)) is not None
 
     assert not result.memory_candidates
 

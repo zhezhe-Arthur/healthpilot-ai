@@ -4,6 +4,7 @@ from unittest.mock import Mock
 import pytest
 
 from app import runtime
+from tests.shared.checkpoint_fixtures import mock_checkpoint
 from tests.shared.plan_fixtures import plan_request
 
 from app.guardrails.safety_response import (
@@ -94,7 +95,7 @@ def test_service_failure_response():
     print(f"\n服务降级：{response.message}")
 
 
-def test_runtime_crisis_support(monkeypatch):
+def test_runtime_crisis_support(monkeypatch, mock_checkpoint):
     """自杀风险触发安全求助提示。"""
 
     agent = Mock()
@@ -126,6 +127,8 @@ def test_runtime_crisis_support(monkeypatch):
     assert result.data is None
     assert result.memory_candidates == []
     assert "急救" in result.messages[0]
+    agent.invoke.assert_called_once()
+    mock_checkpoint[1].assert_not_called()
 
     memory.assert_not_called()
 
@@ -136,7 +139,7 @@ def test_runtime_crisis_support(monkeypatch):
     "agent_type",
     ["chat", "plan"],
 )
-def test_runtime_service_failure(agent_type):
+def test_runtime_service_failure(agent_type, mock_checkpoint):
     agent = Mock()
 
     agent.invoke.side_effect = (
@@ -159,6 +162,8 @@ def test_runtime_service_failure(agent_type):
     assert result.status == "REVIEW"
     assert result.data is None
     assert "暂时不可用" in result.messages[0]
+    agent.invoke.assert_called_once()
+    mock_checkpoint[1].assert_not_called()
 
     print(
         f"\n{agent_type} 服务降级："
@@ -166,7 +171,7 @@ def test_runtime_service_failure(agent_type):
     )
 
 
-def test_runtime_output_rejected():
+def test_runtime_output_rejected(mock_checkpoint):
     """危险输出不能以业务数据形式返回。"""
 
     agent = Mock()
@@ -190,5 +195,7 @@ def test_runtime_output_rejected():
     assert result.data is None
     assert result.memory_candidates == []
     assert "未通过安全审查" in result.messages[0]
+    agent.invoke.assert_called_once()
+    mock_checkpoint[1].assert_not_called()
 
     print(f"\n危险输出降级：{result.messages}")

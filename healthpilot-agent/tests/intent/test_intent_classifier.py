@@ -436,7 +436,7 @@ def test_mock_model_success(monkeypatch):
 
     call_count = 0
 
-    def fake_model_call(user_text):
+    def fake_model_call(user_text, *, history=None):
         nonlocal call_count
 
         call_count += 1
@@ -476,7 +476,7 @@ def test_model_failure(monkeypatch):
 
     call_count = 0
 
-    def fake_model_failure(user_text):
+    def fake_model_failure(user_text, *, history=None):
         nonlocal call_count
 
         call_count += 1
@@ -540,7 +540,7 @@ def test_model_retry_success(monkeypatch):
 
     call_count = 0
 
-    def fake_model_call(user_text):
+    def fake_model_call(user_text, *, history=None):
         nonlocal call_count
 
         call_count += 1
@@ -598,7 +598,7 @@ def test_unknown_no_retry(monkeypatch):
 
     call_count = 0
 
-    def fake_model_call(user_text):
+    def fake_model_call(user_text, *, history=None):
         nonlocal call_count
 
         call_count += 1
@@ -672,7 +672,7 @@ def test_invalid_model_output(raw_output):
 def test_domain_deduplication(monkeypatch):
     """验证模型返回的重复健康领域会被去重。"""
 
-    def fake_model_call(user_text):
+    def fake_model_call(user_text, *, history=None):
 
         return classifier.SmallModelOutput(
             intent=IntentType.HEALTH_CHAT,
@@ -707,7 +707,7 @@ def test_domain_deduplication(monkeypatch):
 def test_serialization(monkeypatch):
     """验证统一 IntentResult 的序列化能力。"""
 
-    def fake_model_call(user_text):
+    def fake_model_call(user_text, *, history=None):
 
         return classifier.SmallModelOutput(
             intent=IntentType.HEALTH_CHAT,

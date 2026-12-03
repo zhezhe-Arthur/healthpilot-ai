@@ -14,6 +14,12 @@ from app.schemas.intent import (
     IntentResult,
 )
 
+from app.memory.context_loader import (
+    ContextMessage,
+)
+
+from collections.abc import Callable
+
 # 创建日志对象
 logger = logging.getLogger(__name__)
 
@@ -125,17 +131,22 @@ def _finalize_result(
 
 def resolve_intent(
     user_text: str,
+    *,
+    history: list[ContextMessage] | None = None,
+    history_loader: (
+        Callable[[], list[ContextMessage]] | None
+    ) = None,
 ) -> IntentResult:
     """
     HealthPilot AI 统一意图识别入口。
 
     执行顺序：
-
     1. 输入校验
     2. L1 确定性规则匹配
-    3. L2 小模型语义识别
-    4. 结果整理与澄清处理
-    5. 返回统一 IntentResult
+    3. 按需加载历史上下文
+    4. L2 小模型语义识别
+    5. 结果整理与澄清处理
+    6. 返回统一 IntentResult
 
     不负责执行具体业务。
     不调用大型 LLM 进行二次分类。
@@ -158,14 +169,12 @@ def resolve_intent(
         )
 
     # 限制输入长度，避免过长请求
-    # 在进入规则匹配之前完成检查
     if len(user_text) > 12000:
 
         return _invalid_input_result(
             reason="用户输入过长",
             question="请适当缩短输入内容后重新发送。",
         )
-
 
     # 第二步：L1 规则匹配
 
@@ -183,27 +192,40 @@ def resolve_intent(
             time.perf_counter() - start_time,
         )
 
-        # 直接返回，不调用 L2
+        # 直接返回，不加载历史，不调用 L2
         return rule_result
 
-    # 第三步：L2 小模型语义识别
+    # 第三步：按需加载历史上下文
+
+    # L1 未能识别意图时，才加载历史消息
+    # 如果已经显式传入 history，则不重复加载
+    if history is None and history_loader is not None:
+
+        # 执行调用方传入的历史加载函数
+        # 加载异常交给 Runtime 处理
+        history = history_loader()
+
+    # 第四步：L2 小模型语义识别
 
     logger.info(
         "L1 未明确识别意图，进入 L2"
     )
 
-    # L2 内部已经包含：
-    # 1. 否定指令前置检查
-    # 2. 上下文缺失前置检查
-    # 3. 小模型调用
-    # 4. 结构化输出校验
-    # 5. 异常重试
-    model_result = classify_with_small_llm(
-        user_text
-    )
+    # 存在历史消息时，将上下文传递给小模型
+    if history:
+        model_result = classify_with_small_llm(
+            user_text,
+            history=history,
+        )
 
-    # 第四步：统一结果处理
+    else:
 
+        # 保留原有无历史上下文的调用方式
+        model_result = classify_with_small_llm(
+            user_text
+        )
+
+    # 第五步：统一结果处理
     result = _finalize_result(
         model_result
     )

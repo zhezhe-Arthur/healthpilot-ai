@@ -36,6 +36,19 @@ from app.schemas.route import (
     RouteResult,
 )
 
+from app.memory.checkpointer import (create_thread_id, build_thread_config)
+from app.memory.context_loader import ContextMessage, load_safe_conversation_context
+from app.memory.context_guard import require_context_pass
+
+from app.memory.safe_checkpoint import (
+    SafeCheckpointRegistry,
+    safe_checkpoint_registry,
+    get_session_lock,
+    prepare_safe_execution,
+    invoke_checkpointed_agent,
+    commit_agent_checkpoint,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -45,7 +58,6 @@ class RuntimeResult:
 
     status: str
     data: Any = None
-    messages: list[str] = field(default_factory=list)
     # 提示、警告及错误信息
     messages: list[str] = field(
         default_factory=list
@@ -62,6 +74,9 @@ class RuntimeResult:
 
     # 保留调整依据，供 Java 保存前复核；不混入现有草稿 DTO。
     adjustment_target: dict | None = None
+
+    # 当前健康咨询会话标识,其他业务暂时不使用该字段
+    thread_id: str | None = None
 
 
 def review(reason: str) -> RuntimeResult:
@@ -189,62 +204,177 @@ def extract_memory_candidates(
             "本次健康记忆提取未成功"
         ]
 
-
 def run_health_chat(
     user_text: str,
     agent=None,
+    *,
+    thread_id: str | None = None,
+    registry: SafeCheckpointRegistry | None = None,
 ) -> RuntimeResult:
-    """Health Agent 自然对话入口。"""
+    """
+    Health Agent 自然对话入口。
 
+    支持：
+
+    1. 自动创建会话。
+    2. 恢复指定安全 Checkpoint。
+    3. 隔离未提交的历史状态。
+    4. 同一会话串行执行。
+    5. 成功后提交安全状态。
+    6. 失败后保留原有安全状态。
+    """
+
+    # 使用公共安全状态注册表
+    # 测试时可以注入独立实例
+    if registry is None:
+
+        registry = safe_checkpoint_registry
+
+    # 1. 创建或验证会话标识
     try:
+        if thread_id is None:
+            thread_id = create_thread_id()
+        config = build_thread_config(
+            thread_id
+        )
+        thread_id = config[
+            "configurable"
+        ]["thread_id"]
+
+    except ValueError:
+
+        return review(
+            "无效的会话标识。"
+        )
+    # 2. 获取 Health Agent
+    try:
+
         if agent is None:
+
             from app.agent.health_agent import (
                 health_agent,
             )
-
             agent = health_agent
 
-        # 1. 执行 Agent
-        # 输入、输出审查均由 SafetyMiddleware 完成
-        result = agent.invoke({
-            "messages": [
+        # 获取当前会话执行锁
+        session_lock = get_session_lock(
+            thread_id
+        )
+        # 3. 进入会话级临界区
+        with session_lock:
+            # 获取安全执行起点
+            config = prepare_safe_execution(
+                agent,
+                thread_id,
+                registry=registry,
+            )
+            # 4. 执行 Agent
+            # 保留原有 SafetyMiddleware
+            # 安全审查失败时会抛出异常
+            result, checkpoint = invoke_checkpointed_agent(
+                agent,
+
                 {
-                    "role": "user",
-                    "content": user_text,
-                }
-            ]
-        })
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": user_text,
+                        }
+                    ]
+                },
 
-        # 2. 提取最终回复
-        answer = extract_final_answer(result)
+                config=config,
+            )
 
-        if not answer:
-            return review("未获得有效的对话回复")
+            # 5. 提取当前轮次有效回复
 
+            answer = extract_final_answer(
+                result
+            )
+
+            if not answer:
+
+                # 没有有效回复，不提交安全状态
+                return RuntimeResult(
+
+                    status="REVIEW",
+
+                    messages=[
+                        "未获得有效的对话回复"
+                    ],
+
+                    thread_id=thread_id,
+                )
+
+            # 6. 提交安全 Checkpoint
+            # 只有 Agent 执行成功，
+            # 且未发生安全审查异常，
+            # 才允许更新安全指针
+            commit_agent_checkpoint(
+                agent,
+                thread_id,
+                checkpoint=checkpoint,
+                registry=registry,
+            )
+
+        # 离开 with 后自动释放会话锁
+
+    # 7. 安全异常处理
 
     except SafetyGuardException as exc:
-        return handle_safety_exception(exc)
 
+        # 保留之前的安全 Checkpoint
+        # 不提交本轮状态
+        return replace(
+
+            handle_safety_exception(exc),
+
+            thread_id=thread_id,
+        )
 
     except SafetyServiceException as exc:
-        return handle_safety_service_exception(exc)
+        return replace(
+            handle_safety_service_exception(exc),
+            thread_id=thread_id,
+        )
+    except Exception as exc:
+        logger.warning(
+            "Health Agent 执行或状态提交失败：%s",
+            type(exc).__name__,
+        )
+        return RuntimeResult(
 
-    except Exception:
-        logger.exception("Health Agent 执行异常")
+            status="REVIEW",
 
-        return review("Health Agent 执行异常")
+            messages=[
+                "健康咨询执行或会话状态处理失败"
+            ],
 
-    # 3. 提取候选健康记忆
+            thread_id=thread_id,
+        )
+
+    # 8. 提取健康记忆候选
+
+    # 健康记忆是独立的业务过程
+    # 保留之前的独立安全审查逻辑
     memory_candidates, memory_messages = (
-        extract_memory_candidates(user_text)
+        extract_memory_candidates(
+            user_text
+        )
     )
 
-    # 4. 返回已经通过审查的回复
+    # 9. 返回业务结果
     return RuntimeResult(
+
         status="READY",
+
         data=answer,
+
         messages=memory_messages,
+
         memory_candidates=memory_candidates,
+
+        thread_id=thread_id,
     )
 
 
@@ -337,9 +467,74 @@ def run_weekly_plan(
 
 # Runtime 统一业务请求入口
 
+def _load_intent_history(
+    user_text: str,
+    thread_id: str | None,
+    *,
+    agent=None,
+    registry: SafeCheckpointRegistry | None = None,
+) -> list[ContextMessage]:
+    """只向 L2 提供已提交且通过本次组合审查的安全会话窗口。"""
+    if thread_id is None:
+        return []
+    context = load_safe_conversation_context(
+        thread_id,
+        agent=agent,
+        registry=registry if registry is not None else safe_checkpoint_registry,
+    )
+    if not context.loaded:
+        # 读取故障与空会话不同，禁止继续分类或执行业务。
+        raise RuntimeError("安全历史读取失败")
+    if context.messages:
+        require_context_pass(user_text, context.messages)
+    return context.messages
+
+
 def run_request(
     user_text: str,
     *,
+    thread_id: str | None = None,
+    plan_request: WeeklyPlanRequest | dict | None = None,
+    health_agent=None,
+    weekly_plan_agent=None,
+    registry: SafeCheckpointRegistry | None = None,
+) -> RuntimeResult:
+    """串行处理同一会话：安全历史、分类、路由、执行和安全指针提交。"""
+    has_thread = thread_id is not None
+    try:
+        config = build_thread_config(thread_id if has_thread else create_thread_id())
+        thread_id = config["configurable"]["thread_id"]
+    except ValueError:
+        return review("无效的会话标识。")
+
+    try:
+        # Loader / Chat 使用同一 RLock，重入不会提前释放外层保护。
+        with get_session_lock(thread_id):
+            result = _run_request_locked(
+                user_text,
+                thread_id=thread_id,
+                history_thread_id=thread_id if has_thread else None,
+                plan_request=plan_request,
+                health_agent=health_agent,
+                weekly_plan_agent=weekly_plan_agent,
+                registry=registry if registry is not None else safe_checkpoint_registry,
+            )
+    except SafetyGuardException as exc:
+        result = handle_safety_exception(exc)
+    except SafetyServiceException as exc:
+        result = handle_safety_service_exception(exc)
+    except Exception as exc:
+        logger.warning("会话执行失败：%s", type(exc).__name__)
+        result = review("会话处理失败，请稍后重试。")
+    return replace(result, thread_id=thread_id)
+
+
+def _run_request_locked(
+    user_text: str,
+    *,
+    thread_id: str,
+    history_thread_id: str | None,
+    registry: SafeCheckpointRegistry,
     plan_request: WeeklyPlanRequest | dict | None = None,
     health_agent=None,
     weekly_plan_agent=None,
@@ -415,7 +610,10 @@ def run_request(
 
         # L1 规则匹配 + L2 小模型语义识别
         intent_result = resolve_intent(
-            user_text
+            user_text,
+            history_loader=lambda: _load_intent_history(
+                user_text, history_thread_id, agent=health_agent, registry=registry,
+            ),
         )
 
         # 将意图转换为业务执行目标
@@ -423,6 +621,10 @@ def run_request(
             intent_result
         )
 
+    except SafetyGuardException as exc:
+        return handle_safety_exception(exc)
+    except SafetyServiceException as exc:
+        return handle_safety_service_exception(exc)
     except Exception as exc:
 
         logger.warning(
@@ -448,6 +650,8 @@ def run_request(
             result = run_health_chat(
                 user_text,
                 agent=health_agent,
+                thread_id=thread_id,
+                registry=registry,
             )
 
         # 保留原有运行结果，增加路由信息

@@ -1,0 +1,45 @@
+.....................FFFFFFF............................................ [ 16%]
+........................................................................ [ 32%]
+........................................................................ [ 48%]
+........................................................................ [ 65%]
+........................................................................ [ 81%]
+........................................................................ [ 97%]
+...........                                                              [100%]
+================================== FAILURES ===================================
+________________________ test_new_thread_skips_history ________________________
+tests\intent\test_context_runtime.py:41: in test_new_thread_skips_history
+    monkeypatch.setattr(
+E   AttributeError: <module 'app.runtime' from 'D:\\AI\\healthpilot-ai\\healthpilot-agent\\app\\runtime.py'> has no attribute 'load_safe_conversation_context'
+__________________________ test_safe_history_loaded ___________________________
+tests\intent\test_context_runtime.py:74: in test_safe_history_loaded
+    monkeypatch.setattr(
+E   AttributeError: <module 'app.runtime' from 'D:\\AI\\healthpilot-ai\\healthpilot-agent\\app\\runtime.py'> has no attribute 'load_safe_conversation_context'
+__________________________ test_history_load_failure __________________________
+tests\intent\test_context_runtime.py:120: in test_history_load_failure
+    monkeypatch.setattr(
+E   AttributeError: <module 'app.runtime' from 'D:\\AI\\healthpilot-ai\\healthpilot-agent\\app\\runtime.py'> has no attribute 'load_safe_conversation_context'
+______________________ test_no_safe_history_skips_guard _______________________
+tests\intent\test_context_runtime.py:157: in test_no_safe_history_skips_guard
+    monkeypatch.setattr(
+E   AttributeError: <module 'app.runtime' from 'D:\\AI\\healthpilot-ai\\healthpilot-agent\\app\\runtime.py'> has no attribute 'load_safe_conversation_context'
+_____________________ test_runtime_greeting_skips_history _____________________
+tests\intent\test_context_runtime.py:192: in test_runtime_greeting_skips_history
+    monkeypatch.setattr(
+E   AttributeError: <module 'app.runtime' from 'D:\\AI\\healthpilot-ai\\healthpilot-agent\\app\\runtime.py'> has no attribute '_load_intent_history'
+______________________ test_runtime_context_load_failure ______________________
+tests\intent\test_context_runtime.py:223: in test_runtime_context_load_failure
+    monkeypatch.setattr(
+E   AttributeError: <module 'app.runtime' from 'D:\\AI\\healthpilot-ai\\healthpilot-agent\\app\\runtime.py'> has no attribute '_load_intent_history'
+_______________________ test_runtime_context_reaches_l2 _______________________
+tests\intent\test_context_runtime.py:281: in test_runtime_context_reaches_l2
+    monkeypatch.setattr(
+E   AttributeError: <module 'app.runtime' from 'D:\\AI\\healthpilot-ai\\healthpilot-agent\\app\\runtime.py'> has no attribute '_load_intent_history'
+=========================== short test summary info ===========================
+FAILED tests/intent/test_context_runtime.py::test_new_thread_skips_history - ...
+FAILED tests/intent/test_context_runtime.py::test_safe_history_loaded - Attri...
+FAILED tests/intent/test_context_runtime.py::test_history_load_failure - Attr...
+FAILED tests/intent/test_context_runtime.py::test_no_safe_history_skips_guard
+FAILED tests/intent/test_context_runtime.py::test_runtime_greeting_skips_history
+FAILED tests/intent/test_context_runtime.py::test_runtime_context_load_failure
+FAILED tests/intent/test_context_runtime.py::test_runtime_context_reaches_l2
+7 failed, 436 passed, 27 deselected in 7.13s

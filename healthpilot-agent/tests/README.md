@@ -6,10 +6,11 @@
 |---|---|
 | `guardrails/` | 安全模型配置、响应解析、中间件、降级回复及真实安全模型用例 |
 | `intent/` | 意图规则、分类器模拟测试和真实小模型用例 |
+| `memory/` | 真实内存 Checkpointer、上下文过滤、安全指针及会话恢复/隔离 |
 | `planning/` | 周计划规则、生成及 Python / Java 保存契约 |
 | `runtime/` | Runtime 编排、同周草稿调整契约及真实双 Agent 验收 |
 | `skills/` | Skills 元数据和内部引用路径检查 |
-| `shared/` | 共享计划数据工厂与项目路径常量，不放测试用例 |
+| `shared/` | 共享计划数据、项目路径及显式启用的 Mock Checkpoint fixture，不放测试用例 |
 | `manual/` | 手工调用脚本，不由 pytest 自动执行 |
 
 从 `healthpilot-agent` 目录使用对应虚拟环境的 Python 执行：
@@ -50,5 +51,11 @@ python -m tests.manual.inspect_skills
 该脚本会直接调用模型，不受 pytest 标记控制。
 
 新增测试放入对应功能目录。真实网络调用必须标记 `live`；混合文件只标记真实调用函数，不排除同文件中的离线用例。共享数据从 `tests.shared.plan_fixtures` 导入，共享路径从 `tests.shared.paths` 导入，不从其他测试文件借用辅助函数。
+
+短期记忆集成测试必须使用真实执行图及每例独立的 InMemorySaver / SafeCheckpointRegistry。仅 Mock Agent 业务单元测试可以显式引用 `tests.shared.checkpoint_fixtures.mock_checkpoint`；不得全局或自动启用，避免掩盖真实保存、恢复与安全提交问题。
+
+2026-12-03：四个旧业务/安全测试文件65项通过；`python -m pytest tests/memory/ tests/runtime/ tests/guardrails/ -q --tb=short` 为236项通过、15项真实服务测试排除。未修改 memory 测试及生产逻辑，未调用真实模型或数据库；未重新运行其他目录。
+
+2026-12-03 后续 L2 历史参数修复：`tests/intent/` 128项通过、11项真实模型测试排除；两份请求 Runtime 测试32项通过。`test_intent_history.py` 模拟 HTTP 传输，检查历史实际进入请求、否定/澄清边界和重试上下文；不证明真实模型已理解历史。本轮未改动上层业务入口，也未重新运行其他目录。
 
 2026-12-01 意图/路由审查修复：默认离线运行324项通过、27项真实服务用例排除。新增非健康计划、否定后咨询和同周草稿调整边界回归；未调用真实模型或 Java 服务。此前分目录时235项收集、208项通过为历史结果。

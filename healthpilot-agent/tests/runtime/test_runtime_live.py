@@ -18,9 +18,20 @@ class RecordingAgent:
         self.agent = agent
         self.result = None
 
-    def invoke(self, state):
-        self.result = self.agent.invoke(state)
-        return self.result
+    @property
+    def checkpointer(self):
+        return self.agent.checkpointer
+
+    def get_state(self, config):
+        return self.agent.get_state(config)
+
+    def invoke(self, state, config=None, **kwargs):
+        output = self.agent.invoke(state, config=config, **kwargs)
+        self.result = (
+            next(value for mode, value in reversed(output) if mode == "values")
+            if isinstance(output, list) else output
+        )
+        return output
 
     def assert_skill_read(self):
         messages = self.result["messages"]
