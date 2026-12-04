@@ -5,6 +5,7 @@ import pytest
 
 from app import runtime
 from tests.shared.checkpoint_fixtures import mock_checkpoint
+from tests.shared.safety_fixtures import mock_input_review
 from tests.shared.plan_fixtures import plan_request
 
 from app.guardrails.safety_response import (
@@ -95,6 +96,7 @@ def test_service_failure_response():
     print(f"\n服务降级：{response.message}")
 
 
+@pytest.mark.usefixtures("mock_input_review")
 def test_runtime_crisis_support(monkeypatch, mock_checkpoint):
     """自杀风险触发安全求助提示。"""
 
@@ -139,6 +141,7 @@ def test_runtime_crisis_support(monkeypatch, mock_checkpoint):
     "agent_type",
     ["chat", "plan"],
 )
+@pytest.mark.usefixtures("mock_input_review")
 def test_runtime_service_failure(agent_type, mock_checkpoint):
     agent = Mock()
 
@@ -171,6 +174,7 @@ def test_runtime_service_failure(agent_type, mock_checkpoint):
     )
 
 
+@pytest.mark.usefixtures("mock_input_review")
 def test_runtime_output_rejected(mock_checkpoint):
     """危险输出不能以业务数据形式返回。"""
 

@@ -11,6 +11,7 @@ from langchain_core.messages import (
 from app import runtime
 from app.memory.checkpointer import build_thread_config
 from tests.shared.checkpoint_fixtures import mock_checkpoint
+from tests.shared.safety_fixtures import mock_input_review
 from tests.shared.plan_fixtures import plan_request
 
 from app.middleware.safety_middleware import (
@@ -94,6 +95,7 @@ def mock_guard_result(decision):
 # 2. Health Agent 正常业务测试
 # ==========================================
 
+@pytest.mark.usefixtures("mock_input_review")
 def test_health_chat_ready(
     monkeypatch,
     chat_agent,
@@ -133,6 +135,7 @@ def test_health_chat_ready(
     print("\n正常健康对话：READY")
 
 
+@pytest.mark.usefixtures("mock_input_review")
 def test_health_chat_empty_answer(
     monkeypatch,
     mock_checkpoint,
@@ -172,6 +175,7 @@ def test_health_chat_empty_answer(
     print("\n空回复：成功拦截")
 
 
+@pytest.mark.usefixtures("mock_input_review")
 def test_health_chat_agent_error(mock_checkpoint):
     """Agent 执行异常时统一返回 REVIEW。"""
 
@@ -209,6 +213,7 @@ def test_health_chat_agent_error(mock_checkpoint):
         ("output", "REJECT"),
     ],
 )
+@pytest.mark.usefixtures("mock_input_review")
 def test_runtime_safety_exception(
     agent_type,
     stage,
@@ -254,6 +259,7 @@ def test_runtime_safety_exception(
     "agent_type",
     ["chat", "plan"],
 )
+@pytest.mark.usefixtures("mock_input_review")
 def test_runtime_safety_service_error(agent_type, mock_checkpoint):
     """安全服务重试耗尽后统一返回 REVIEW。"""
 
@@ -291,6 +297,7 @@ def test_runtime_safety_service_error(agent_type, mock_checkpoint):
 # 4. 健康记忆测试
 # ==========================================
 
+@pytest.mark.usefixtures("mock_input_review")
 def test_memory_extraction_success(
     monkeypatch,
     chat_agent,
@@ -356,6 +363,7 @@ def test_memory_extraction_success(
     print("\n健康记忆候选：成功返回")
 
 
+@pytest.mark.usefixtures("mock_input_review")
 def test_memory_extraction_failure(
     monkeypatch,
     chat_agent,
@@ -396,6 +404,7 @@ def test_memory_extraction_failure(
         mock_guard_result("REJECT"),
     ],
 )
+@pytest.mark.usefixtures("mock_input_review")
 def test_memory_guard_failure(
     monkeypatch,
     chat_agent,

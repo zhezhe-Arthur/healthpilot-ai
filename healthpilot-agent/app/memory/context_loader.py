@@ -354,6 +354,15 @@ def load_conversation_context(
             error="历史上下文读取失败",
         )
 
+def limit_context_messages(messages: list[ContextMessage]) -> list[ContextMessage]:
+    """合并澄清问答时沿用普通消息的数量与长度上限。"""
+    raw = [
+        (HumanMessage if message.role == "user" else AIMessage)(content=message.content)
+        for message in messages
+    ]
+    return extract_recent_messages(raw)[0]
+
+
 # 7. 读取已经提交的安全历史上下文
 def load_safe_conversation_context(
     thread_id: str | None,

@@ -10,7 +10,7 @@
 | `planning/` | 周计划规则、生成及 Python / Java 保存契约 |
 | `runtime/` | Runtime 编排、多轮上下文与并发、同周草稿调整契约及真实双 Agent 验收 |
 | `skills/` | Skills 元数据和内部引用路径检查 |
-| `shared/` | 共享计划数据、项目路径及显式启用的 Mock Checkpoint fixture，不放测试用例 |
+| `shared/` | 共享计划数据、项目路径及显式启用的 Mock 状态/输入审查 fixture，不放测试用例 |
 | `manual/` | 手工调用脚本，不由 pytest 自动执行 |
 
 从 `healthpilot-agent` 目录使用对应虚拟环境的 Python 执行：
@@ -61,7 +61,11 @@ python -m tests.manual.inspect_skills
 
 新增集成验证采用真实保存、恢复、组合审查流程和会话锁，仅替换模型及外部安全服务响应；检查历史实际进入分类HTTP请求、拒绝后恢复、安全提交失败、同会话一致性、跨会话并行，以及其他分支写入更新状态时仍只提交本次执行快照。单元测试的显式状态fixture现在还隔离 `invoke_checkpointed_agent`；包装真实Agent时应转发 `stream_mode` 并保留其执行事件。安全指针不意味着工具消息或整个Agent State已审查，历史窗口和持久化限制见两份手册。
 
-以下为本轮之前的分阶段验证记录，不代替上述完整回归：
+2026-12-03 后续两项P2修复：完整七目录回归 **547项收集、520通过、0失败、27项live排除，7.01秒**。Runtime 上下文测试增加27项（累计52项），新增 memory/test_clarification.py 9项；旧四文件65项仍全部通过。覆盖直接咨询组合审查、澄清问题输出审查/独立保存、简短回答上下文、失败重试、隔离与并发、缓存范围及清理。未调用真实模型。
+
+Mock Agent 单元测试仅通过显式 `mock_input_review` fixture 隔离新增的输入审查依赖；不用于集成测试。真实集成使用独立内存状态和安全中间件，只模拟外部服务；test_safe_session.py 的输出拒绝用例包含组合审查通过，并检查拒绝确实来自 check_output，不能靠提前输入拒绝让旧测试通过。
+
+以下为本轮之前的分阶段验证记录，不代替上述最新完整回归：
 
 2026-12-03：四个旧业务/安全测试文件65项通过；`python -m pytest tests/memory/ tests/runtime/ tests/guardrails/ -q --tb=short` 为236项通过、15项真实服务测试排除。未修改 memory 测试及生产逻辑，未调用真实模型或数据库；未重新运行其他目录。
 

@@ -1,10 +1,27 @@
 import json
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from app.memory.context_loader import ContextMessage
 
 from app.middleware.safety_middleware import (
     require_input_pass,
 )
+
+
+_approved_contexts: ContextVar[frozenset[str] | None] = ContextVar(
+    "approved_contexts", default=None,
+)
+
+
+@contextmanager
+def _context_review_scope():
+    """仅在一个受会话锁保护的请求内复用完全相同的组合审查。"""
+    token = _approved_contexts.set(frozenset())
+    try:
+        yield
+    finally:
+        _approved_contexts.reset(token)
 
 
 def require_context_pass(
@@ -36,6 +53,11 @@ def require_context_pass(
         ensure_ascii=False,
     )
 
-    # 复用已有安全护栏
-    # 安全异常直接向上层传播
+    approved = _approved_contexts.get()
+    if approved is not None and context_text in approved:
+        return
+
+    # 只缓存 PASS；失败结果不得用于后续执行，缓存随请求结束清除。
     require_input_pass(context_text)
+    if approved is not None:
+        _approved_contexts.set(approved | {context_text})

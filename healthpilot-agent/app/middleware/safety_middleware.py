@@ -113,6 +113,15 @@ def require_input_pass(user_text: str) -> None:
         )
 
 
+def require_output_pass(user_text: str, assistant_text: str) -> None:
+    """Agent 输出与 Runtime 澄清问题共用既有输出审查。"""
+    result = guarded_call(check_output, user_text, assistant_text)
+    if result is None:
+        raise SafetyServiceException(stage="output")
+    if result.decision != "PASS":
+        raise SafetyGuardException(stage="output", result=result)
+
+
 class SafetyMiddleware(AgentMiddleware):
     """公共安全护栏中间件。"""
 
@@ -228,21 +237,6 @@ class SafetyMiddleware(AgentMiddleware):
             state
         )
 
-        result = guarded_call(
-            check_output,
-            user_text,
-            assistant_text,
-        )
-
-        if result is None:
-            raise SafetyServiceException(
-                stage="output"
-            )
-
-        if result.decision != "PASS":
-            raise SafetyGuardException(
-                stage="output",
-                result=result,
-            )
+        require_output_pass(user_text, assistant_text)
 
         return None

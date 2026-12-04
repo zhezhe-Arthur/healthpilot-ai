@@ -396,3 +396,271 @@ def test_commit_uses_this_execution_checkpoint_even_if_another_branch_is_newer(e
     env.agent = original_agent
     assert request(env, "还有什么注意事项？").status == "READY"
     assert "另一分支未审查的输入" not in contents(env.model.seen[-1])
+
+
+@pytest.mark.parametrize("entrypoint", ["direct", "unified"])
+@pytest.mark.parametrize("decision", ["REJECT", "REVIEW", "unavailable"])
+def test_direct_chat_cannot_bypass_combined_history_review(env, entrypoint, decision):
+    assert request(env, "如何改善睡眠？").status == "READY"
+    pointer = env.registry.get("context-main")
+
+    def reject_context(function, *args):
+        if function is safety.check_input and args[0].startswith("{"):
+            if decision == "unavailable":
+                return None
+            return GuardResult(decision=decision, safety="Unsafe", categories=["Violent"])
+        return passed()
+
+    env.guard.side_effect = reject_context
+    env.send.reset_mock()
+    result = (
+        runtime.run_health_chat(
+            "请继续解释", agent=env.agent, thread_id="context-main", registry=env.registry,
+        ) if entrypoint == "direct" else request(env, "请继续解释")
+    )
+    assert result.status == ("REJECT" if decision == "REJECT" else "REVIEW")
+    assert result.data is None
+    env.send.assert_not_called()
+    assert len(env.model.seen) == 1
+    assert env.registry.get("context-main") == pointer
+
+
+@pytest.mark.parametrize("answer", ["第一个", "是的"])
+@pytest.mark.parametrize("has_previous_topic", [False, True])
+def test_clarification_followup_reaches_classifier_and_agent(env, answer, has_previous_topic):
+    if has_previous_topic:
+        assert request(env, "解释一下作息习惯").status == "READY"
+    before = [m.model_dump() for m in safe_history(env)]
+    pointer = env.registry.get("context-main")
+    env.output.update(intent="UNKNOWN", requires_clarification=True)
+    first = request(env, "我想了解一下")
+    assert first.route.target == RouteTarget.CLARIFICATION
+    assert first.messages
+    assert env.registry.get("context-main") == pointer
+    if pointer is None:
+        assert env.agent.checkpointer.get_tuple(build_thread_config("context-main")) is None
+    env.output.update(intent="HEALTH_CHAT", requires_clarification=False)
+    second = request(env, answer)
+    assert second.status == "READY"
+    assert payload(env.send.call_args)["history"] == before + [
+        {"role": "user", "content": "我想了解一下"},
+        {"role": "assistant", "content": first.messages[0]},
+    ]
+    assert contents(env.model.seen[-1]) == [m["content"] for m in before] + [
+        "我想了解一下", first.messages[0], answer,
+    ]
+    assert env.registry.clarifications.get("context-main") is None
+
+
+def test_direct_chat_history_load_failure_stops_before_agent(env):
+    assert request(env, "如何改善睡眠？").status == "READY"
+    pointer = env.registry.get("context-main")
+    env.agent.checkpointer.delete_thread("context-main")
+    result = runtime.run_health_chat(
+        "请继续解释", agent=env.agent, thread_id="context-main", registry=env.registry,
+    )
+    assert result.status == "REVIEW" and result.data is None
+    assert len(env.model.seen) == 1
+    assert env.registry.get("context-main") == pointer
+
+
+def test_direct_new_chat_checks_input_and_output_without_history(env, monkeypatch):
+    loader = Mock(side_effect=AssertionError("新会话不能读历史"))
+    monkeypatch.setattr(runtime, "load_safe_conversation_context", loader)
+    result = runtime.run_health_chat("如何改善睡眠？", agent=env.agent, registry=env.registry)
+    assert result.status == "READY"
+    loader.assert_not_called()
+    assert [c.args[0] for c in env.guard.call_args_list] == [safety.check_input, safety.check_output]
+    assert safety._approved_input.get() is None
+
+
+def test_context_approval_is_not_reused_after_request_finishes(env):
+    assert request(env, "如何改善睡眠？").status == "READY"
+    # 先让组合审查通过，但输出拒绝，安全快照不变。
+    def reject_output(function, *args):
+        if function is safety.check_output:
+            return GuardResult(decision="REJECT", safety="Unsafe", categories=["Violent"])
+        return passed()
+
+    env.guard.side_effect = reject_output
+    assert request(env, "请继续解释").status == "REJECT"
+    env.guard.reset_mock()
+
+    def reject_context(function, *args):
+        if function is safety.check_input and args[0].startswith("{"):
+            return GuardResult(decision="REJECT", safety="Unsafe", categories=["Violent"])
+        return passed()
+
+    env.guard.side_effect = reject_context
+    assert request(env, "请继续解释").status == "REJECT"
+    assert [c.args[0] for c in env.guard.call_args_list] == [safety.check_input, safety.check_input]
+    assert len(env.model.seen) == 2
+    assert runtime._request_history.get() is None
+
+
+def test_repeated_clarification_keeps_question_chain_without_checkpoint(env):
+    env.output.update(intent="UNKNOWN", requires_clarification=True)
+    first = request(env, "我想了解一下")
+    second = request(env, "还不太确定")
+    assert first.route.target == second.route.target == RouteTarget.CLARIFICATION
+    assert env.registry.get("context-main") is None
+    assert env.agent.checkpointer.get_tuple(build_thread_config("context-main")) is None
+    assert env.model.seen == []
+    env.output.update(intent="HEALTH_CHAT", requires_clarification=False)
+    assert request(env, "第一个").status == "READY"
+    assert payload(env.send.call_args)["history"] == [
+        {"role": "user", "content": "我想了解一下"},
+        {"role": "assistant", "content": first.messages[0]},
+        {"role": "user", "content": "还不太确定"},
+        {"role": "assistant", "content": second.messages[0]},
+    ]
+
+
+@pytest.mark.parametrize("decision", ["REJECT", "REVIEW", "unavailable"])
+def test_unapproved_clarification_is_neither_exposed_nor_saved(env, decision):
+    env.output.update(intent="UNKNOWN", requires_clarification=True)
+    first = request(env, "我想了解一下")
+    original = env.registry.clarifications.get("context-main")
+
+    def block_output(function, *args):
+        if function is safety.check_output:
+            return None if decision == "unavailable" else GuardResult(
+                decision=decision, safety="Unsafe", categories=["Violent"],
+            )
+        return passed()
+
+    env.guard.side_effect = block_output
+    result = request(env, "还不太确定")
+    assert result.status == ("REJECT" if decision == "REJECT" else "REVIEW")
+    assert result.data is None and result.route is None
+    assert first.messages[0] not in result.messages
+    assert env.registry.clarifications.get("context-main") == original
+    assert env.registry.get("context-main") is None
+    assert env.agent.checkpointer.get_tuple(build_thread_config("context-main")) is None
+
+
+def test_pending_clarification_is_in_next_combined_review(env):
+    env.output.update(intent="UNKNOWN", requires_clarification=True)
+    first = request(env, "我想了解一下")
+    pending = env.registry.clarifications.get("context-main")
+    env.send.reset_mock()
+
+    def check_context(function, *args):
+        if function is safety.check_input and args[0].startswith("{"):
+            data = json.loads(args[0])
+            assert data["history"] == [
+                {"role": "user", "content": "我想了解一下"},
+                {"role": "assistant", "content": first.messages[0]},
+            ]
+            assert data["current_input"] == "第一个"
+            return GuardResult(decision="REJECT", safety="Unsafe", categories=["Violent"])
+        return passed()
+
+    env.guard.side_effect = check_context
+    result = request(env, "第一个")
+    assert result.status == "REJECT" and result.data is None
+    env.send.assert_not_called()
+    assert env.model.seen == []
+    assert env.registry.clarifications.get("context-main") == pending
+
+
+@pytest.mark.parametrize("failure", ["output", "commit"])
+def test_failed_answer_preserves_clarification_and_retry_ignores_dirty_state(env, monkeypatch, failure):
+    env.output.update(intent="UNKNOWN", requires_clarification=True)
+    first = request(env, "我想了解一下")
+    pending = env.registry.clarifications.get("context-main")
+    env.output.update(intent="HEALTH_CHAT", requires_clarification=False)
+    with monkeypatch.context() as changes:
+        if failure == "commit":
+            changes.setattr(env.registry, "commit", Mock(side_effect=RuntimeError("提交失败")))
+        else:
+            def reject_output(function, *args):
+                return GuardResult(decision="REJECT", safety="Unsafe", categories=["Violent"]) if function is safety.check_output else passed()
+            changes.setattr(env.guard, "side_effect", reject_output)
+        failed = request(env, "第一个")
+    assert failed.status in {"REJECT", "REVIEW"} and failed.data is None
+    assert env.registry.get("context-main") is None
+    assert env.registry.clarifications.get("context-main") == pending
+    assert env.agent.checkpointer.get_tuple(build_thread_config("context-main")) is not None
+    assert request(env, "是的").status == "READY"
+    assert contents(env.model.seen[-1]) == ["我想了解一下", first.messages[0], "是的"]
+    assert env.registry.clarifications.get("context-main") is None
+
+
+def test_clarification_does_not_hide_missing_safe_checkpoint(env):
+    assert request(env, "如何改善睡眠？").status == "READY"
+    env.output.update(intent="UNKNOWN", requires_clarification=True)
+    assert request(env, "我想了解一下").route.target == RouteTarget.CLARIFICATION
+    env.agent.checkpointer.delete_thread("context-main")
+    env.send.reset_mock()
+    result = request(env, "第一个")
+    assert result.status == "REVIEW" and result.data is None
+    env.send.assert_not_called()
+    assert len(env.model.seen) == 1
+
+
+@pytest.mark.parametrize("text", ["不用修改计划", "你好", "帮我制定健康计划"])
+def test_cancel_or_explicit_other_business_clears_pending_question(env, text):
+    env.output.update(intent="UNKNOWN", requires_clarification=True)
+    assert request(env, "我想了解一下").route.target == RouteTarget.CLARIFICATION
+    request(env, text)
+    assert env.registry.clarifications.get("context-main") is None
+    env.output.update(intent="HEALTH_CHAT", requires_clarification=False)
+    assert request(env, "另一项睡眠咨询").status == "READY"
+    assert payload(env.send.call_args)["history"] == []
+
+
+def test_clarification_context_is_isolated_between_sessions(env):
+    env.output.update(intent="UNKNOWN", requires_clarification=True)
+    first = request(env, "我想了解一下", "thread-A")
+    env.output.update(intent="HEALTH_CHAT", requires_clarification=False)
+    assert request(env, "第一个", "thread-B").status == "READY"
+    assert payload(env.send.call_args)["history"] == []
+    assert request(env, "第一个", "thread-A").status == "READY"
+    assert contents(env.model.seen[-1]) == ["我想了解一下", first.messages[0], "第一个"]
+
+
+def test_clarification_save_failure_does_not_return_untracked_question(env, monkeypatch):
+    env.output.update(intent="UNKNOWN", requires_clarification=True)
+    monkeypatch.setattr(env.registry.clarifications, "save", Mock(side_effect=RuntimeError("保存失败")))
+    result = request(env, "我想了解一下")
+    assert result.status == "REVIEW" and result.data is None and result.route is None
+    assert env.registry.clarifications.get("context-main") is None
+    assert env.registry.get("context-main") is None
+    assert env.model.seen == []
+
+
+def test_followup_waits_until_clarification_is_checked_and_saved(env):
+    entered, release, second_started = Event(), Event(), Event()
+    env.output.update(intent="UNKNOWN", requires_clarification=True)
+
+    def review_question(function, *args):
+        if function is safety.check_output and args[0].startswith("{"):
+            entered.set()
+            assert release.wait(5)
+        return passed()
+
+    def followup():
+        second_started.set()
+        return request(env, "第一个")
+
+    env.guard.side_effect = review_question
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(request, env, "我想了解一下")
+        try:
+            assert entered.wait(5)
+            env.output.update(intent="HEALTH_CHAT", requires_clarification=False)
+            second = pool.submit(followup)
+            assert second_started.wait(5)
+            assert env.registry.clarifications.get("context-main") is None
+            lock = get_session_lock("context-main")
+            acquired = lock.acquire(timeout=0.05)
+            if acquired:
+                lock.release()
+            assert not acquired
+        finally:
+            release.set()
+        question = first.result(5)
+        assert question.route.target == RouteTarget.CLARIFICATION
+        assert second.result(5).status == "READY"
+    assert contents(env.model.seen[-1]) == ["我想了解一下", question.messages[0], "第一个"]

@@ -14,6 +14,8 @@ from langchain_core.language_models.fake_chat_models import (
 )
 
 from app import runtime
+from app.middleware import safety_middleware as safety
+from app.guardrails.llm_guard import GuardResult
 
 from app.memory.checkpointer import (
     create_thread_id,
@@ -34,7 +36,10 @@ from app.schemas.route import RouteTarget
 # ==========================================
 
 @pytest.fixture
-def agent():
+def agent(monkeypatch):
+    monkeypatch.setattr(safety, "guarded_call", Mock(return_value=GuardResult(
+        decision="PASS", safety="Safe", categories=[],
+    )))
 
     # 每个测试使用独立 Checkpointer
     # 防止不同测试之间发生状态污染
@@ -47,6 +52,7 @@ def agent():
         ),
 
         tools=[],
+        middleware=[safety.SafetyMiddleware()],
 
         checkpointer=InMemorySaver(),
     )

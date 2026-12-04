@@ -1,6 +1,7 @@
 from threading import RLock
 
 from pydantic import BaseModel, ConfigDict
+from app.memory.clarification import ClarificationStore
 
 from app.memory.checkpointer import (
     build_thread_config,
@@ -41,6 +42,8 @@ class SafeCheckpointRegistry:
     """
 
     def __init__(self):
+        # 澄清问答不是 Agent State，不登记为安全 Checkpoint。
+        self.clarifications = ClarificationStore()
         # key：thread_id
         # value：最后一个安全 Checkpoint
         self._checkpoints: dict[
@@ -114,6 +117,7 @@ class SafeCheckpointRegistry:
         # 加锁更新安全状态
         with self._lock:
 
+            self.clarifications.remove(thread_id)
             self._checkpoints[
                 thread_id
             ] = checkpoint
@@ -171,6 +175,7 @@ class SafeCheckpointRegistry:
 
         with self._lock:
 
+            self.clarifications.remove(thread_id)
             self._checkpoints.pop(
                 thread_id,
                 None,

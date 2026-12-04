@@ -1,4 +1,7 @@
+import json
 import logging
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -17,6 +20,8 @@ from app.middleware.safety_middleware import (
     SafetyGuardException,
     SafetyServiceException,
     require_input_pass,
+    require_output_pass,
+    _approved_input,
     _approved_input_scope,
 )
 from app.guardrails.safety_response import (
@@ -37,8 +42,9 @@ from app.schemas.route import (
 )
 
 from app.memory.checkpointer import (create_thread_id, build_thread_config)
-from app.memory.context_loader import ContextMessage, load_safe_conversation_context
-from app.memory.context_guard import require_context_pass
+from app.memory.context_loader import ContextMessage, load_safe_conversation_context, limit_context_messages
+from app.memory.context_guard import require_context_pass, _context_review_scope
+from app.memory.clarification import PendingClarification
 
 from app.memory.safe_checkpoint import (
     SafeCheckpointRegistry,
@@ -50,6 +56,17 @@ from app.memory.safe_checkpoint import (
 )
 
 logger = logging.getLogger(__name__)
+
+_request_history: ContextVar[dict | None] = ContextVar("request_history", default=None)
+
+
+@contextmanager
+def _intent_history_scope():
+    token = _request_history.set({})
+    try:
+        yield
+    finally:
+        _request_history.reset(token)
 
 
 @dataclass
@@ -248,6 +265,7 @@ def run_health_chat(
         )
     # 2. 获取 Health Agent
     try:
+        context_agent = agent
 
         if agent is None:
 
@@ -262,6 +280,13 @@ def run_health_chat(
         )
         # 3. 进入会话级临界区
         with session_lock:
+            # 直接咨询也必须先审查当前输入，再审查安全历史与当前输入的组合。
+            if _approved_input.get() != user_text:
+                require_input_pass(user_text)
+            pending = _clarification_history(thread_id, registry)
+            if registry.exists(thread_id) or pending:
+                _load_intent_history(user_text, thread_id, agent=context_agent, registry=registry)
+
             # 获取安全执行起点
             config = prepare_safe_execution(
                 agent,
@@ -271,20 +296,14 @@ def run_health_chat(
             # 4. 执行 Agent
             # 保留原有 SafetyMiddleware
             # 安全审查失败时会抛出异常
-            result, checkpoint = invoke_checkpointed_agent(
-                agent,
-
-                {
-                    "messages": [
-                        {
-                            "role": "user",
-                            "content": user_text,
-                        }
-                    ]
-                },
-
-                config=config,
-            )
+            with _approved_input_scope(user_text):
+                result, checkpoint = invoke_checkpointed_agent(
+                    agent,
+                    {"messages": [message.model_dump() for message in pending] + [
+                        {"role": "user", "content": user_text},
+                    ]},
+                    config=config,
+                )
 
             # 5. 提取当前轮次有效回复
 
@@ -467,6 +486,20 @@ def run_weekly_plan(
 
 # Runtime 统一业务请求入口
 
+def _clarification_history(
+    thread_id: str, registry: SafeCheckpointRegistry,
+) -> list[ContextMessage]:
+    pending = registry.clarifications.get(thread_id)
+    if pending is None:
+        return []
+    safe = registry.get(thread_id)
+    anchor = (safe.checkpoint_id, safe.checkpoint_ns) if safe else (None, "")
+    if (pending.checkpoint_id, pending.checkpoint_ns) != anchor:
+        registry.clarifications.remove(thread_id)
+        return []
+    return [ContextMessage(role=role, content=text) for role, text in pending.messages]
+
+
 def _load_intent_history(
     user_text: str,
     thread_id: str | None,
@@ -477,17 +510,49 @@ def _load_intent_history(
     """只向 L2 提供已提交且通过本次组合审查的安全会话窗口。"""
     if thread_id is None:
         return []
+    registry = registry if registry is not None else safe_checkpoint_registry
+    cache = _request_history.get()
+    key = (
+        user_text, thread_id, id(agent), id(registry),
+        registry.get(thread_id), registry.clarifications.get(thread_id),
+    )
+    if cache is not None and key in cache:
+        return [ContextMessage(role=role, content=text) for role, text in cache[key]]
     context = load_safe_conversation_context(
         thread_id,
         agent=agent,
-        registry=registry if registry is not None else safe_checkpoint_registry,
+        registry=registry,
     )
     if not context.loaded:
         # 读取故障与空会话不同，禁止继续分类或执行业务。
         raise RuntimeError("安全历史读取失败")
-    if context.messages:
-        require_context_pass(user_text, context.messages)
-    return context.messages
+    history = limit_context_messages(context.messages + _clarification_history(thread_id, registry))
+    if history:
+        require_context_pass(user_text, history)
+    if cache is not None:
+        _request_history.set({**cache, key: tuple((m.role, m.content) for m in history)})
+    return history
+
+
+def _save_clarification(
+    user_text: str, question: str, history: list[ContextMessage],
+    *, thread_id: str, registry: SafeCheckpointRegistry,
+) -> None:
+    # 不能只凭已审查输入就保存助手的问题；先执行输出审查。
+    require_output_pass(json.dumps({
+        "history": [message.model_dump() for message in history],
+        "current_input": user_text,
+    }, ensure_ascii=False), question)
+    messages = limit_context_messages(_clarification_history(thread_id, registry) + [
+        ContextMessage(role="user", content=user_text),
+        ContextMessage(role="assistant", content=question),
+    ])
+    safe = registry.get(thread_id)
+    registry.clarifications.save(thread_id, PendingClarification(
+        messages=tuple((message.role, message.content) for message in messages),
+        checkpoint_id=safe.checkpoint_id if safe else None,
+        checkpoint_ns=safe.checkpoint_ns if safe else "",
+    ))
 
 
 def run_request(
@@ -509,7 +574,7 @@ def run_request(
 
     try:
         # Loader / Chat 使用同一 RLock，重入不会提前释放外层保护。
-        with get_session_lock(thread_id):
+        with get_session_lock(thread_id), _context_review_scope(), _intent_history_scope():
             result = _run_request_locked(
                 user_text,
                 thread_id=thread_id,
@@ -604,15 +669,22 @@ def _run_request_locked(
 
 
     # 3. 意图识别及业务路由
+    classification_history = None
+
+    def load_history():
+        nonlocal classification_history
+        if classification_history is None:
+            classification_history = _load_intent_history(
+                user_text, history_thread_id, agent=health_agent, registry=registry,
+            )
+        return classification_history
 
     try:
 
         # L1 规则匹配 + L2 小模型语义识别
         intent_result = resolve_intent(
             user_text,
-            history_loader=lambda: _load_intent_history(
-                user_text, history_thread_id, agent=health_agent, registry=registry,
-            ),
+            history_loader=load_history,
         )
 
         # 将意图转换为业务执行目标
@@ -637,6 +709,12 @@ def _run_request_locked(
 
     # 获取最终业务目标
     target = route.target
+
+    # 取消或切换到其他业务后清除旧澄清；咨询失败和分类服务异常保留以便重试。
+    if target not in {
+        RouteTarget.HEALTH_AGENT, RouteTarget.CLARIFICATION, RouteTarget.SERVICE_ERROR,
+    }:
+        registry.clarifications.remove(thread_id)
 
     # 4. 健康咨询业务
 
@@ -741,12 +819,15 @@ def _run_request_locked(
             route=route,
         )
 
-    # 7. 澄清及服务异常
+    # 7. 澄清问答独立保存，不推进 Agent 的安全指针。
+    if target == RouteTarget.CLARIFICATION:
+        question = route.message or "请补充你希望咨询的健康问题。"
+        _save_clarification(
+            user_text, question, load_history(), thread_id=thread_id, registry=registry,
+        )
+        return RuntimeResult(status="REVIEW", messages=[question], route=route)
 
-    if target in {
-        RouteTarget.CLARIFICATION,
-        RouteTarget.SERVICE_ERROR,
-    }:
+    if target == RouteTarget.SERVICE_ERROR:
 
         return RuntimeResult(
             status="REVIEW",

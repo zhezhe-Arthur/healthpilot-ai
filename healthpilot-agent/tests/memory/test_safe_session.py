@@ -290,6 +290,7 @@ def test_rejected_output_keeps_safe_pointer(
     mock_guard.side_effect = [
 
         pass_result(),
+        pass_result(),  # 历史与当前输入的组合审查
 
         reject_result(),
     ]
@@ -306,6 +307,7 @@ def test_rejected_output_keeps_safe_pointer(
     )
 
     assert result.status == "REJECT"
+    assert mock_guard.call_args.args[0] is safety.check_output
 
     assert result.data is None
 
@@ -346,6 +348,7 @@ def test_safe_context_excludes_rejected_turn(
     mock_guard.side_effect = [
 
         pass_result(),
+        pass_result(),
 
         reject_result(),
     ]
@@ -362,6 +365,7 @@ def test_safe_context_excludes_rejected_turn(
     )
 
     assert rejected.status == "REJECT"
+    assert mock_guard.call_args.args[0] is safety.check_output
 
     context = load_safe_conversation_context(
 
@@ -417,6 +421,7 @@ def test_resume_from_last_safe_checkpoint(
     mock_guard.side_effect = [
 
         pass_result(),
+        pass_result(),
 
         reject_result(),
     ]
@@ -433,6 +438,7 @@ def test_resume_from_last_safe_checkpoint(
     )
 
     assert rejected.status == "REJECT"
+    assert mock_guard.call_args.args[0] is safety.check_output
 
     # 恢复正常安全审查
     mock_guard.side_effect = None
