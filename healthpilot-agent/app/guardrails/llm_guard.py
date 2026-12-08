@@ -7,6 +7,11 @@ from dataclasses import dataclass
 from typing import Literal
 from urllib.request import Request, ProxyHandler, build_opener
 
+from app.infrastructure.concurrency import (
+    local_model_limiter,
+    ModelConcurrencyError,
+)
+
 from app.config import (
     GUARD_BASE_URL,
     GUARD_MODEL,
@@ -114,16 +119,36 @@ def _call_guard(
         else:
             opener = build_opener()
 
-        with opener.open(req, timeout=GUARD_TIMEOUT) as response:
-            data = json.loads(response.read().decode("utf-8"))
+        # 获取本地模型执行名额
+        with local_model_limiter.slot():
+
+            # 获取名额后才允许发送 HTTP 请求
+            with opener.open(
+                    req,
+                    timeout=GUARD_TIMEOUT,
+            ) as response:
+                data = json.loads(
+                    response.read().decode("utf-8")
+                )
+
+        # 离开 with 后自动释放模型执行名额
 
         if direction == "output":
             raw = data["response"].strip()
         else:
             raw = data["message"]["content"].strip()
 
+
+    # 排队超时单独向外传播
+    except ModelConcurrencyError:
+        raise
+
+
+    # 普通模型调用异常保持原有处理逻辑
     except Exception as exc:
-        return _needs_review(f"安全模型调用失败：{exc}")
+        return _needs_review(
+            f"安全模型调用失败：{exc}"
+        )
 
     return _parse_guard_response(raw, direction=direction)
 
@@ -303,6 +328,14 @@ def guarded_call(
                 attempt,
                 max_attempts,
             )
+
+        except ModelConcurrencyError:
+            # 模型资源已经饱和
+            # 不继续重复排队
+            logger.warning(
+                "安全模型并发容量不足，终止本轮重试"
+            )
+            return None
 
         except Exception as exc:
             logger.warning(

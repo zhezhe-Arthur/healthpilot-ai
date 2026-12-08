@@ -2,7 +2,7 @@
 from deepagents import create_deep_agent, FilesystemPermission
 from langchain.agents.structured_output import ToolStrategy
 
-from langchain_openai import ChatOpenAI
+from app.infrastructure.chat_model import LimitedChatOpenAI
 
 from app.config import settings
 from app.agent.health_agent import backend
@@ -53,13 +53,19 @@ PLANNING_PROMPT = """
 - 用户确认后计划才正式生效。
 """
 
-weekly_plan_model = ChatOpenAI(
+weekly_plan_model = LimitedChatOpenAI(
     model=settings.deepseek_model,
     api_key=settings.deepseek_api_key,
     base_url="https://api.deepseek.com",
     temperature=0.3,
     timeout=60,
     max_retries=2,
+
+    # 当前使用同步非流式生成
+    streaming=False,
+    disable_streaming=True,
+
+    # 保留原有关闭思考模式的配置
     extra_body={
         "thinking": {
             "type": "disabled"

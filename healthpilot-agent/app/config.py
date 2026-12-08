@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 import os
@@ -22,14 +23,44 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+    # FastAPI 同步线程池容量
+    app_thread_pool_tokens: int = Field(
+        default=40,
+        ge=1,
+        le=500,
+        description="FastAPI 同步工作线程池容量",
+    )
+    
+    # 模型并发保护
+
+    local_model_max_concurrency: int = Field(
+        default=1,
+        ge=1,
+        le=100,
+    )
+
+    local_model_queue_timeout: float = Field(
+        default=10.0,
+        gt=0,
+        le=120,
+    )
+
+    deepseek_max_concurrency: int = Field(
+        default=10,
+        ge=1,
+        le=500,
+    )
+
+    deepseek_queue_timeout: float = Field(
+        default=10.0,
+        gt=0,
+        le=120,
+    )
 
 
 settings = Settings()
 
-# ==========================================
 # Qwen3Guard 安全模型配置
-# ==========================================
-
 GUARD_BASE_URL = os.getenv(
     "GUARD_BASE_URL",
     "http://127.0.0.1:11434",
@@ -135,3 +166,19 @@ if INTENT_MAX_ATTEMPTS < 1:
 
 if INTENT_RETRY_DELAY < 0:
     raise ValueError("INTENT_RETRY_DELAY 不能小于 0")
+
+
+# 同步工作线程池容量
+app_thread_pool_tokens: int = Field(
+
+    # 默认保持 FastAPI 原有容量
+    default=40,
+
+    # 最小容量
+    ge=1,
+
+    # 最大容量，防止错误配置导致资源耗尽
+    le=500,
+
+    description="FastAPI 同步工作线程池容量",
+)

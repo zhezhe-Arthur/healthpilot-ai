@@ -2,6 +2,12 @@ import json
 import logging
 import time
 
+
+from app.infrastructure.concurrency import (
+    local_model_limiter,
+    ModelConcurrencyError,
+)
+
 from urllib.parse import urlparse
 
 from urllib.request import (
@@ -420,15 +426,19 @@ def _call_intent_model(
         opener = build_opener()
 
     # 发送 HTTP 请求
-    with opener.open(
-        req,
-        timeout=INTENT_TIMEOUT,
-    ) as response:
+    # 获取本地模型执行名额
+    with local_model_limiter.slot():
 
-        # 将响应内容转换为 Python 字典
-        data = json.loads(
-            response.read().decode("utf-8")
-        )
+        # 发送 HTTP 请求
+        with opener.open(
+                req,
+                timeout=INTENT_TIMEOUT,
+        ) as response:
+            data = json.loads(
+                response.read().decode("utf-8")
+            )
+
+    # 模型请求完成，释放执行名额
 
     # 检查模型是否完成生成
     if data.get("done") is not True:
@@ -659,6 +669,18 @@ def classify_with_small_llm(
             # 正常识别结果直接返回
             # 即使模型返回 UNKNOWN，也不需要重试
             return result
+
+        except ModelConcurrencyError:
+
+            logger.warning(
+                "意图识别模型并发容量不足，终止本轮重试"
+            )
+
+            # 返回 UNKNOWN
+            # 交给原有 Resolver 和 Router 处理
+            return _unknown_result(
+                "小型 LLM 意图识别服务繁忙"
+            )
 
         except Exception as exc:
 

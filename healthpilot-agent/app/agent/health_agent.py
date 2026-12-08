@@ -4,7 +4,8 @@ from deepagents import (
     HarnessProfile,
     register_harness_profile,
 )
-from langchain_openai import ChatOpenAI
+from app.infrastructure.chat_model import LimitedChatOpenAI
+
 
 from app.config import settings
 
@@ -42,14 +43,18 @@ backend = CompositeBackend(
     },
 )
 
-# 1. 初始化 DeepSeek 模型
-model = ChatOpenAI(
+# 1. 初始化具有并发保护的 DeepSeek 模型
+model = LimitedChatOpenAI(
     model=settings.deepseek_model,
     api_key=settings.deepseek_api_key,
     base_url="https://api.deepseek.com",
     temperature=0.3,
     timeout=60,
     max_retries=2,
+
+    # 当前仅使用同步非流式生成
+    streaming=False,
+    disable_streaming=True,
 )
 
 # 2. 禁用 DeepAgents 默认的通用子 Agent
