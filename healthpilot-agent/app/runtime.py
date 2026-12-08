@@ -14,7 +14,7 @@ from app.guardrails.plan_guard import (
 )
 from app.schemas.health_plan import PlanOperation, WeeklyPlan, WeeklyPlanRequest, to_java_draft
 from pydantic import ValidationError
-from app.agent.health_agent import extract_health_memory
+from app.agent.health_agent import extract_health_memory, model as base_model
 
 from app.middleware.safety_middleware import (
     SafetyGuardException,
@@ -46,6 +46,9 @@ from app.memory.context_loader import ContextMessage, load_safe_conversation_con
 from app.memory.context_guard import require_context_pass, _context_review_scope
 from app.memory.clarification import PendingClarification
 
+from app.services.out_of_scope import generate_out_of_scope_answer
+
+
 from app.memory.safe_checkpoint import (
     SafeCheckpointRegistry,
     safe_checkpoint_registry,
@@ -56,6 +59,12 @@ from app.memory.safe_checkpoint import (
 )
 
 logger = logging.getLogger(__name__)
+
+# 非健康领域问答模型
+# 复用现有模型配置，限制最大输出 Token 数量
+general_model = base_model.bind(
+    max_tokens=512,
+)
 
 _request_history: ContextVar[dict | None] = ContextVar("request_history", default=None)
 
@@ -220,6 +229,109 @@ def extract_memory_candidates(
         return [], [
             "本次健康记忆提取未成功"
         ]
+
+
+def run_out_of_scope(
+    user_text: str,
+    *,
+    model,
+    fallback_message: str | None = None,
+) -> RuntimeResult:
+    """
+    非健康领域轻量问答入口。
+
+    直接调用普通语言模型，
+    不使用 Agent、Tools、Skills 和健康记忆。
+
+    model：
+        外部传入的普通语言模型。
+
+    fallback_message：
+        普通模型调用失败时的固定降级回复。
+    """
+
+    try:
+        # 1. 输入安全审查
+        # 如果 Runtime 已经审查过相同输入，
+        # 则复用本次请求的审查结果
+        if _approved_input.get() != user_text:
+
+            require_input_pass(user_text)
+
+        # 2. 调用普通语言模型
+
+        try:
+
+            answer = generate_out_of_scope_answer(
+                user_text,
+                model=model,
+            )
+
+        # 安全异常不能进入普通模型降级流程
+        except (
+                SafetyGuardException,
+                SafetyServiceException,
+        ):
+            raise
+
+        # 普通模型服务异常才允许固定回复降级
+        except Exception as exc:
+
+            # 只记录异常类型
+            # 避免日志泄露用户输入和模型配置
+            logger.warning(
+                "非健康领域模型调用失败：%s",
+                type(exc).__name__,
+            )
+
+            # 普通模型不可用时使用固定回复
+            return RuntimeResult(
+                status="READY",
+                data=(
+                    fallback_message
+                    or "我是专注于健康管理的AI助手，"
+                    "暂时无法回答这个问题。"
+                ),
+            )
+
+        # 3. 输出安全审查
+        # 普通 Model 不经过 SafetyMiddleware，
+        # 因此必须主动执行输出安全审查
+        require_output_pass(
+            user_text,
+            answer,
+        )
+
+        # 4. 返回安全的模型回答
+
+        return RuntimeResult(
+            status="READY",
+            data=answer,
+        )
+
+    # 5. 内容安全审查未通过
+    except SafetyGuardException as exc:
+
+        return handle_safety_exception(exc)
+
+    # 6. 安全服务不可用
+
+    except SafetyServiceException as exc:
+
+        return handle_safety_service_exception(exc)
+
+    # 7. 其他意外异常
+    except Exception as exc:
+
+        logger.warning(
+            "非健康领域问答异常：%s",
+            type(exc).__name__,
+        )
+
+        return review(
+            "当前请求暂时无法处理，请稍后重试。"
+        )
+
 
 def run_health_chat(
     user_text: str,
@@ -808,14 +920,28 @@ def _run_request_locked(
 
     if target in {
         RouteTarget.GREETING,
-        RouteTarget.OUT_OF_SCOPE,
         RouteTarget.NO_ACTION,
     }:
-
-        # 不调用任何业务 Agent
         return RuntimeResult(
             status="READY",
             data=route.message,
+            route=route,
+        )
+
+    # 6.1 非健康领域轻量问答
+
+    if target == RouteTarget.OUT_OF_SCOPE:
+        # 复用本次请求已经通过的输入安全审查
+        with _approved_input_scope(user_text):
+            result = run_out_of_scope(
+                user_text,
+                model=general_model,
+                fallback_message=route.message,
+            )
+
+        # 保留原有路由结果
+        return replace(
+            result,
             route=route,
         )
 
