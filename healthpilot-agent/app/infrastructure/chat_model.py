@@ -1,31 +1,30 @@
+"""在实际生成边界统一保护 LangChain 同步、异步和流式调用。"""
+from contextlib import aclosing, closing
 
 from langchain_openai import ChatOpenAI
 
-from app.infrastructure.concurrency import (
-    deepseek_limiter,
-)
+from app.infrastructure.concurrency import deepseek_limiter
 
 
 class LimitedChatOpenAI(ChatOpenAI):
-    """
-    带同步并发保护的 ChatOpenAI。
+    """所有实例及 bind/tools/structured-output 包装共享 DeepSeek 容量。"""
 
-    继承 ChatOpenAI 原有功能，
-    在底层同步模型生成入口增加并发限制。
-    """
-
-    def _generate(self, *args, **kwargs):
-        """
-        重写同步模型生成方法。
-
-        1. 获取模型执行名额。
-        2. 调用父类原有生成逻辑。
-        3. 无论成功还是失败，都释放执行名额。
-        """
-
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         with deepseek_limiter.slot():
+            return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
 
-            return super()._generate(
-                *args,
-                **kwargs,
-            )
+    def _stream(self, messages, stop=None, run_manager=None, **kwargs):
+        # 名额覆盖整个响应迭代，不能在仅创建生成器时就释放。
+        with deepseek_limiter.slot():
+            with closing(super()._stream(messages, stop=stop, run_manager=run_manager, **kwargs)) as stream:
+                yield from stream
+
+    async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+        async with deepseek_limiter.async_slot():
+            return await super()._agenerate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+    async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+        async with deepseek_limiter.async_slot():
+            async with aclosing(super()._astream(messages, stop=stop, run_manager=run_manager, **kwargs)) as stream:
+                async for chunk in stream:
+                    yield chunk

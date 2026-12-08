@@ -606,8 +606,10 @@ def test_greeting_integration(
 ])
 @pytest.mark.parametrize("has_plan_context", [False, True])
 def test_non_health_plans_reach_l2_without_executing_plan(
-    text, has_plan_context, mock_guard, mock_classifier,
+    text, has_plan_context, mock_guard, mock_classifier, monkeypatch,
 ):
+    general_model = FakeListChatModel(responses=["虚构非健康计划说明"])
+    monkeypatch.setattr(runtime, "general_model", general_model)
     mock_classifier.return_value = classifier.SmallModelOutput(intent=IntentType.OUT_OF_SCOPE)
     plan_agent = Mock()
     health_agent = Mock()
@@ -617,6 +619,7 @@ def test_non_health_plans_reach_l2_without_executing_plan(
     )
     assert result.status == "READY"
     assert result.route.target == RouteTarget.OUT_OF_SCOPE
+    assert result.data == "虚构非健康计划说明"
     assert not result.messages
     mock_classifier.assert_called_once_with(text, history=None)
     plan_agent.invoke.assert_not_called()

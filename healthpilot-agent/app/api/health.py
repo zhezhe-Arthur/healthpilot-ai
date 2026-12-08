@@ -29,7 +29,7 @@ class HealthResponse(BaseModel):
     "/health",
     response_model=HealthResponse,
 )
-def health() -> HealthResponse:
+async def health() -> HealthResponse:
     """健康检查接口。"""
 
     return HealthResponse(

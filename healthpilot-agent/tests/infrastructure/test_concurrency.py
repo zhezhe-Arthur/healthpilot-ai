@@ -276,3 +276,98 @@ def test_invalid_queue_timeout(timeout):
             max_concurrency=1,
             queue_timeout=timeout,
         )
+
+
+@pytest.mark.parametrize("capacity", [True, 1.5, float("nan"), "2"])
+def test_capacity_must_be_an_integer(capacity):
+    with pytest.raises(ValueError):
+        ModelConcurrencyLimiter("test", capacity, 1)
+
+
+@pytest.mark.parametrize("timeout", [True, float("nan"), float("inf"), "1"])
+def test_timeout_must_be_finite(timeout):
+    with pytest.raises(ValueError):
+        ModelConcurrencyLimiter("test", 1, timeout)
+
+
+def test_duplicate_context_exit_does_not_inflate_capacity():
+    limiter = ModelConcurrencyLimiter("test", 1, 0.02)
+    lease = limiter.slot()
+    lease.__enter__()
+    lease.__exit__(None, None, None)
+    lease.__exit__(None, None, None)
+    with limiter.slot(), pytest.raises(ModelConcurrencyError), limiter.slot():
+        pass
+    # 信号量本身也拒绝非持有方过量释放。
+    with pytest.raises(ValueError):
+        limiter._semaphore.release()
+
+
+@pytest.mark.parametrize("when", ["queued", "executing"])
+def test_async_cancellation_never_leaks_or_inflates_capacity(when):
+    import asyncio
+
+    limiter = ModelConcurrencyLimiter("test", 1, 0.02)
+
+    async def scenario():
+        started = asyncio.Event()
+
+        async def worker():
+            started.set()
+            async with limiter.async_slot():
+                await asyncio.Event().wait()
+
+        lease = limiter.slot() if when == "queued" else None
+        if lease:
+            lease.__enter__()
+        task = asyncio.create_task(worker())
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        if lease:
+            with pytest.raises(ModelConcurrencyError):
+                async with limiter.async_slot():
+                    pytest.fail("取消排队不能释放其他任务持有的名额")
+            lease.__exit__(None, None, None)
+        async with limiter.async_slot():
+            with pytest.raises(ModelConcurrencyError), limiter.slot():
+                pass
+
+    asyncio.run(scenario())
+
+
+def test_sync_async_compete_for_one_capacity():
+    import asyncio
+
+    limiter = ModelConcurrencyLimiter("test", 1, 1)
+    entered = threading.Event()
+    release = threading.Event()
+
+    def sync_worker():
+        with limiter.slot():
+            entered.set()
+            assert release.wait(3)
+
+    async def scenario():
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(sync_worker)
+            assert entered.wait(2)
+            acquired = False
+
+            async def async_worker():
+                nonlocal acquired
+                async with limiter.async_slot():
+                    acquired = True
+
+            task = asyncio.create_task(async_worker())
+            try:
+                await asyncio.sleep(0.03)
+                assert not acquired
+            finally:
+                release.set()
+            await asyncio.wait_for(task, 2)
+            future.result(2)
+            assert acquired
+
+    asyncio.run(scenario())

@@ -4,6 +4,9 @@
 
 | 目录 | 内容 |
 |---|---|
+| `api/` | Chat 请求/响应契约、Adapter、Lifespan、线程饱和及客户端取消行为 |
+| `infrastructure/` | 模型容量、队列超时、资源竞争、重试、LangChain/DeepAgents 兼容性与真实内存安全恢复 |
+| `services/` | 非健康领域轻量问答输出与异常行为 |
 | `guardrails/` | 安全模型配置、响应解析、中间件、降级回复及真实安全模型用例 |
 | `intent/` | 意图规则、分类器模拟测试和真实小模型用例 |
 | `memory/` | 真实内存 Checkpointer、上下文过滤、安全指针、会话恢复/隔离及执行快照归属 |
@@ -18,6 +21,9 @@
 ```powershell
 # 默认离线测试，pytest.ini 排除 live 标记
 python -m pytest -q
+
+# 当前完整工程验收（包含新 API / infrastructure / services）
+python -m pytest tests/ -m "not live" -v --tb=short
 
 # 按功能运行离线测试
 python -m pytest tests/guardrails -q
@@ -54,6 +60,12 @@ python -m tests.manual.inspect_skills
 该脚本会直接调用模型，不受 pytest 标记控制。
 
 新增测试放入对应功能目录。真实网络调用必须标记 `live`；混合文件只标记真实调用函数，不排除同文件中的离线用例。共享数据从 `tests.shared.plan_fixtures` 导入，共享路径从 `tests.shared.paths` 导入，不从其他测试文件借用辅助函数。
+
+2026-12-08 最新完整工程验收：**698项收集、671通过、0失败、27项live排除，8.96秒**，新增65项。覆盖并发与重复释放、流式/异步/批调用、SDK重试、真实DeepAgents结构化计划、模型失败与安全状态恢复、Qwen/Guard竞争、线程池饱和及客户端超时。当前兼容性基于本机版本，详见开发手册3.12节；不是实际模型能力或生产吞吐量验证。
+
+`conftest.py` 对非live用例阻止默认 HTTPX/urllib 真实传输，测试应使用 MockTransport、模拟 opener 或 Fake 模型；ASGITransport/TestClient 的本地调用不受影响。意外网络调用直接导致测试失败，不能通过业务降级隐藏。此 fixture 不替换安全审查、Checkpointer或会话锁；真实模型测试仍需显式选择live并获授权。
+
+本轮初始基线605通过、1失败、27排除，发现旧跨会话测试与容量1冲突，以及6条旧非健康计划测试未隔离新增模型调用；已分别配置独立容量2及模拟模型，并保留原断言。初始基线不能作为严格离线证明，最终全量运行已启用网络拦截。日志位于 `.pytest_cache/acceptance-2026-12-08.log`，不提交。以下为历史验收记录。
 
 短期记忆集成测试必须使用真实执行图及每例独立的 InMemorySaver / SafeCheckpointRegistry。仅 Mock Agent 业务单元测试可以显式引用 `tests.shared.checkpoint_fixtures.mock_checkpoint`；不得全局或自动启用，避免掩盖真实保存、恢复与安全提交问题。
 

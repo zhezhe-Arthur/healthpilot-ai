@@ -1,9 +1,13 @@
 
 import logging
+import math
+import time
 
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from threading import BoundedSemaphore
-from typing import Iterator
+from typing import AsyncIterator, Iterator
+
+import anyio
 
 from app.config import settings
 
@@ -35,12 +39,12 @@ class ModelConcurrencyError(RuntimeError):
 class ModelConcurrencyLimiter:
     """
     基于 BoundedSemaphore 实现的
-    同步模型并发限制器。
+    进程内模型并发限制器，同步与异步入口共用容量。
 
     职责：
 
     1. 限制同时执行的任务数量。
-    2. 防止请求无限排队。
+    2. 限制获取模型名额的等待时间（不限制 API 入口排队）。
     3. 执行结束后自动释放名额。
     4. 执行异常时仍然释放名额。
     """
@@ -53,12 +57,17 @@ class ModelConcurrencyLimiter:
     ):
 
         # 参数合法性校验
-        if max_concurrency < 1:
+        if type(max_concurrency) is not int or max_concurrency < 1:
             raise ValueError(
                 "并发容量必须大于等于1"
             )
 
-        if queue_timeout <= 0:
+        if (
+            isinstance(queue_timeout, bool)
+            or not isinstance(queue_timeout, (int, float))
+            or not math.isfinite(queue_timeout)
+            or queue_timeout <= 0
+        ):
             raise ValueError(
                 "排队超时时间必须大于0"
             )
@@ -119,6 +128,22 @@ class ModelConcurrencyLimiter:
 
             # 无论调用成功、失败或抛出异常，
             # 均释放已经获得的名额
+            self._semaphore.release()
+
+    @asynccontextmanager
+    async def async_slot(self) -> AsyncIterator[None]:
+        """异步模型入口共享同一信号量，取消等待不会遗留后台获取任务。"""
+        deadline = time.monotonic() + self.queue_timeout
+        while not self._semaphore.acquire(blocking=False):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                logger.warning("模型并发排队超时：model=%s", self.name)
+                raise ModelConcurrencyError(self.name)
+            # 不阻塞事件循环，也不在线程池内排队获取信号量。
+            await anyio.sleep(min(0.01, remaining))
+        try:
+            yield
+        finally:
             self._semaphore.release()
 
 

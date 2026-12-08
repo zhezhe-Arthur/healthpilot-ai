@@ -30,7 +30,7 @@ class Settings(BaseSettings):
         le=500,
         description="FastAPI 同步工作线程池容量",
     )
-    
+
     # 模型并发保护
 
     local_model_max_concurrency: int = Field(
@@ -166,19 +166,3 @@ if INTENT_MAX_ATTEMPTS < 1:
 
 if INTENT_RETRY_DELAY < 0:
     raise ValueError("INTENT_RETRY_DELAY 不能小于 0")
-
-
-# 同步工作线程池容量
-app_thread_pool_tokens: int = Field(
-
-    # 默认保持 FastAPI 原有容量
-    default=40,
-
-    # 最小容量
-    ge=1,
-
-    # 最大容量，防止错误配置导致资源耗尽
-    le=500,
-
-    description="FastAPI 同步工作线程池容量",
-)

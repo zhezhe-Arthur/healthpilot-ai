@@ -278,7 +278,11 @@ def test_same_session_locks_history_classification_execution_and_commit(env, mon
     assert len(safe_history(env)) == 6
 
 
-def test_different_sessions_can_classify_concurrently(env):
+def test_different_sessions_can_classify_concurrently(env, monkeypatch):
+    from app.infrastructure.concurrency import ModelConcurrencyLimiter
+
+    # 此用例验证会话锁隔离；模型容量为 1 时应排队，另有资源竞争测试。
+    monkeypatch.setattr(classifier, "local_model_limiter", ModelConcurrencyLimiter("test", 2, 1))
     barrier = Barrier(2)
     respond = env.send.side_effect
 
