@@ -3,6 +3,7 @@ import urllib.request
 
 import httpx
 import pytest
+from redis import Redis
 
 
 @pytest.fixture(autouse=True)
@@ -26,3 +27,15 @@ def offline_http_boundary(request, monkeypatch):
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", forbidden)
     yield
     assert not attempted, "后台线程中发生了未隔离的真实 HTTP 调用"
+
+
+@pytest.fixture(autouse=True)
+def redis_network_boundary(request, monkeypatch):
+    """只有显式标记的 Redis 本地集成测试可以发送真实命令。"""
+    if request.node.get_closest_marker("redis") or request.node.get_closest_marker("live"):
+        return
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("普通单元测试尝试真实 Redis 命令，请注入测试替身或使用 redis 标记")
+
+    monkeypatch.setattr(Redis, "execute_command", forbidden)

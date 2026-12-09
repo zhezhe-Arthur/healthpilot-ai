@@ -2,6 +2,9 @@
 import json
 import logging
 import random
+from dataclasses import dataclass, field
+from threading import Lock
+from weakref import WeakValueDictionary
 
 from typing import Any, Callable, TypeVar, cast
 
@@ -17,6 +20,30 @@ logger = logging.getLogger(__name__)
 
 # 定义通用泛型
 T = TypeVar("T")
+
+
+@dataclass
+class _FillState:
+    version: int = 0
+    lock: Any = field(default_factory=Lock)
+
+
+_fill_states: WeakValueDictionary[str, _FillState] = WeakValueDictionary()
+_fill_states_lock = Lock()
+
+
+def _fill_state(key: str) -> _FillState:
+    # 只有进行中的填充/失效持有强引用，不为历史 Key 永久保存锁。
+    with _fill_states_lock:
+        state = _fill_states.get(key)
+        if state is None:
+            state = _FillState()
+            _fill_states[key] = state
+        return state
+
+
+def _reject_json_constant(value: str):
+    raise ValueError("非标准 JSON 数值")
 
 # 1. 统一生成缓存 Key
 def build_cache_key(*parts: str | int) -> str:
@@ -80,7 +107,7 @@ def get_json(key: str) -> Any | None:
             return None
 
         # JSON 字符串转换为 Python 对象
-        return json.loads(raw)
+        return json.loads(raw, parse_constant=_reject_json_constant)
 
     except RedisError as exc:
 
@@ -252,6 +279,17 @@ def get_or_load(
     # 3. 定义共享加载任务
     def load_and_cache() -> T:
 
+        state = _fill_state(entry_key)
+        with state.lock:
+            version = state.version
+
+        def store(value: Any, ttl: int) -> None:
+            # 同进程内与失效操作互斥：读取期间发生过失效就不再回填。
+            # 已开始的调用仍可能返回旧快照；这不是跨进程强一致性。
+            with state.lock:
+                if state.version == version:
+                    set_json(entry_key, value, ttl=ttl)
+
         # Double Check
         hit_again, cached_again = (
             read_cache_entry(entry_key)
@@ -272,8 +310,7 @@ def get_or_load(
 
             if cache_none:
 
-                set_json(
-                    entry_key,
+                store(
                     {
                         "found": False,
                         "data": None,
@@ -285,8 +322,7 @@ def get_or_load(
 
         # 5. 普通数据缓存
 
-        set_json(
-            entry_key,
+        store(
             {
                 "found": True,
                 "data": value,
@@ -377,9 +413,11 @@ def invalidate_cache_entry(key: str) -> bool:
     应在权威数据源成功提交修改之后调用。
     """
 
-    return delete_cache(
-        f"{key}:entry:v1"
-    )
+    entry_key = f"{key}:entry:v1"
+    state = _fill_state(entry_key)
+    with state.lock:
+        state.version += 1
+        return delete_cache(entry_key)
 
 
 

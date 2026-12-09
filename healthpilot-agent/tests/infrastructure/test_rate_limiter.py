@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from redis.exceptions import ConnectionError
 
 from app.infrastructure import rate_limiter as rl
+from tests.shared.redis_fixtures import redis_case
 
 
 # ==========================================
@@ -115,6 +116,113 @@ def test_request_rejected(redis_mock):
     assert result.limit == 10
     assert result.remaining == 0
     assert result.retry_after == 15
+
+
+@pytest.mark.parametrize("raw", [None, [], [2, 0, 0], ["0", 0, 1], [True, 0, 0],
+    [1, -1, 0], [1, 10, 0], [1, 0, 5], [0, 1, 1], [0, 0, 0], [0, 0, 61]])
+def test_invalid_lua_reply_is_unavailable_not_allowed(redis_mock, raw):
+    redis_mock.eval.return_value = raw
+    with pytest.raises(rl.RateLimiterUnavailableError):
+        rl.SlidingWindowRateLimiter().check("test", limit=10, window_seconds=60)
+
+
+@pytest.mark.redis
+def test_real_atomic_100_threads(redis_case):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    barrier = Barrier(100, timeout=5)
+    key = redis_case.key("atomic")
+
+    def request(_):
+        barrier.wait()
+        return rl.rate_limiter.check(key, limit=17, window_seconds=10)
+
+    with ThreadPoolExecutor(max_workers=100) as pool:
+        results = list(pool.map(request, range(100)))
+    assert sum(r.allowed for r in results) == 17
+    assert redis_case.client.zcard(key) == 17
+    assert all(r.remaining == 0 and 1 <= r.retry_after <= 10 for r in results if not r.allowed)
+    assert 0 < redis_case.client.pttl(key) <= 10000
+
+
+@pytest.mark.redis
+def test_real_user_isolation_and_shared_global_limit(redis_case, monkeypatch):
+    monkeypatch.setattr(rl.settings, "rate_limit_chat_max_requests", 2)
+    monkeypatch.setattr(rl.settings, "rate_limit_global_max_requests", 3)
+    assert rl.check_chat_rate_limit(101).allowed
+    assert rl.check_chat_rate_limit(101).allowed
+    assert not rl.check_chat_rate_limit(101).allowed
+    assert rl.check_chat_rate_limit(102).allowed
+    for _ in range(3):
+        assert rl.check_global_rate_limit().allowed
+    assert not rl.check_global_rate_limit().allowed
+    assert redis_case.client.zcard(rl.build_cache_key("rate_limit", "chat", "global")) == 3
+
+
+def fixed_clock_script():
+    # 仅测试时把 TIME 替换成固定 Redis 时间；生产 Lua 正文保持原样。
+    return """
+local real_call = redis.call
+local redis = {call = function(command, ...)
+    if command == 'TIME' then return {'1000', '0'} end
+    return real_call(command, ...)
+end}
+""" + rl.SLIDING_WINDOW_SCRIPT
+
+
+@pytest.mark.redis
+def test_real_same_millisecond_requests_are_not_overwritten(redis_case):
+    key = redis_case.key("same-ms")
+    for index in range(25):
+        result = redis_case.client.eval(fixed_clock_script(), 1, key, 25, 10000, str(index))
+        assert result == [1, 24 - index, 0]
+    assert redis_case.client.zcard(key) == 25
+    assert redis_case.client.eval(fixed_clock_script(), 1, key, 25, 10000, "rejected") == [0, 0, 10]
+
+
+@pytest.mark.redis
+def test_real_lower_limit_retry_after_uses_required_expiration(redis_case):
+    key = redis_case.key("lower")
+    for index in range(5):
+        assert redis_case.client.eval(fixed_clock_script(), 1, key, 5, 10000, str(index))[0] == 1
+    # 相对固定 now=1000000ms，五条记录分别还需1、3、5、7、9秒过期。
+    redis_case.client.zadd(key, {str(i): 991000 + i * 2000 for i in range(5)})
+    assert redis_case.client.eval(fixed_clock_script(), 1, key, 2, 10000, "new") == [0, 0, 7]
+    assert redis_case.client.zcard(key) == 5
+
+
+@pytest.mark.redis
+def test_real_window_excludes_exact_cutoff_and_rounds_retry_up(redis_case):
+    key = redis_case.key("boundary")
+    pipe = redis_case.client.pipeline()
+    pipe.zadd(key, {"outside": 989999, "exact": 990000, "inside": 990001})
+    pipe.pexpire(key, 10000)
+    pipe.execute()
+    assert redis_case.client.eval(fixed_clock_script(), 1, key, 1, 10000, "new") == [0, 0, 1]
+    assert redis_case.client.zrange(key, 0, -1) == ["inside"]
+    redis_case.client.zadd(key, {"inside": 991001})
+    assert redis_case.client.eval(fixed_clock_script(), 1, key, 1, 10000, "new") == [0, 0, 2]
+
+
+@pytest.mark.redis
+def test_real_key_expires(redis_case):
+    import time
+    from threading import Event
+    key = redis_case.key("expiry")
+    assert rl.rate_limiter.check(key, limit=1, window_seconds=1).allowed
+    assert 0 < redis_case.client.pttl(key) <= 1000
+    deadline = time.monotonic() + 3
+    while redis_case.client.exists(key) and time.monotonic() < deadline:
+        Event().wait(0.02)
+    assert not redis_case.client.exists(key)
+
+
+@pytest.mark.redis
+def test_real_wrong_type_fails_closed(redis_case):
+    key = redis_case.key("wrongtype")
+    redis_case.client.set(key, "not-a-zset", ex=10)
+    with pytest.raises(rl.RateLimiterUnavailableError):
+        rl.rate_limiter.check(key, limit=1, window_seconds=10)
 
 
 # 3. Lua 参数传递正确
@@ -573,203 +681,3 @@ def test_global_limit_unavailable(
 # ==========================================
 # 七、FastAPI 接口测试
 # ==========================================
-
-@pytest.fixture
-def api_mocks(monkeypatch):
-    """
-    模拟 Chat API 使用的限流服务和 Runtime。
-
-    避免测试真正调用 Redis 或大模型。
-    """
-
-    from app import main
-    from app.api import chat as chat_module
-
-    rate_limit_mock = Mock(
-        return_value=rl.RateLimitResult(
-            allowed=True,
-            limit=60,
-            remaining=59,
-            retry_after=0,
-        )
-    )
-
-    runtime_mock = Mock()
-
-    monkeypatch.setattr(
-        chat_module,
-        "check_global_rate_limit",
-        rate_limit_mock,
-    )
-
-    monkeypatch.setattr(
-        chat_module,
-        "run_request",
-        runtime_mock,
-    )
-
-    return (
-        main.app,
-        rate_limit_mock,
-        runtime_mock,
-    )
-
-
-# 17. FastAPI 限流返回 HTTP 429
-def test_api_rate_limit_response(
-    api_mocks,
-):
-
-    app, rate_limit_mock, runtime_mock = (
-        api_mocks
-    )
-
-    rate_limit_mock.return_value = (
-        rl.RateLimitResult(
-            allowed=False,
-            limit=60,
-            remaining=0,
-            retry_after=15,
-        )
-    )
-
-    client = TestClient(app)
-
-    try:
-
-        response = client.post(
-            "/api/v1/agent/chat",
-            json={
-                "message": "你好",
-                "thread_id": None,
-            },
-        )
-
-        assert response.status_code == 429
-
-        assert (
-            response.headers["Retry-After"]
-            == "15"
-        )
-
-        body = response.json()
-
-        assert body["code"] == (
-            "RATE_LIMIT_EXCEEDED"
-        )
-
-        assert body["scope"] == "global"
-
-        assert body["limit"] == 60
-
-        assert body["remaining"] == 0
-
-        assert body["retry_after"] == 15
-
-        rate_limit_mock.assert_called_once()
-
-        # 关键：限流拒绝后禁止调用 Runtime
-        runtime_mock.assert_not_called()
-
-    finally:
-
-        client.close()
-
-
-# 18. Redis 限流服务故障返回 HTTP 503
-def test_api_rate_limiter_unavailable(
-    api_mocks,
-):
-
-    app, rate_limit_mock, runtime_mock = (
-        api_mocks
-    )
-
-    rate_limit_mock.side_effect = (
-        rl.RateLimiterUnavailableError(
-            "Redis unavailable"
-        )
-    )
-
-    client = TestClient(app)
-
-    try:
-
-        response = client.post(
-            "/api/v1/agent/chat",
-            json={
-                "message": "你好",
-                "thread_id": None,
-            },
-        )
-
-        assert response.status_code == 503
-
-        assert response.json()["code"] == (
-            "RATE_LIMITER_UNAVAILABLE"
-        )
-
-        rate_limit_mock.assert_called_once()
-
-        # Redis 故障时禁止调用 Runtime
-        runtime_mock.assert_not_called()
-
-    finally:
-
-        client.close()
-
-
-# 19. 限流通过后正常调用 Runtime
-def test_api_rate_limit_allowed(
-    api_mocks,
-):
-
-    app, rate_limit_mock, runtime_mock = (
-        api_mocks
-    )
-
-    # 模拟 Runtime 执行成功
-    runtime_mock.return_value = Mock(
-        status="READY",
-        thread_id="test-thread",
-        route=None,
-        data="你好",
-        messages=[],
-        memory_candidates=[],
-        adjustment_target=None,
-    )
-
-    client = TestClient(app)
-
-    try:
-
-        response = client.post(
-            "/api/v1/agent/chat",
-            json={
-                "message": "你好",
-                "thread_id": None,
-            },
-        )
-
-        assert response.status_code == 200
-
-        body = response.json()
-
-        assert body["status"] == "READY"
-
-        assert body["data"] == "你好"
-
-        assert body["thread_id"] == (
-            "test-thread"
-        )
-
-        rate_limit_mock.assert_called_once()
-
-        runtime_mock.assert_called_once_with(
-            "你好",
-            thread_id=None,
-        )
-
-    finally:
-
-        client.close()

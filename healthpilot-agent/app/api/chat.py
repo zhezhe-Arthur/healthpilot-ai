@@ -11,11 +11,6 @@ from app.infrastructure.rate_limiter import (
 
 import logging
 
-from fastapi import (
-    APIRouter,
-    HTTPException,
-)
-
 from app.schemas.chat import (
     ChatRequest,
     ChatResponse,

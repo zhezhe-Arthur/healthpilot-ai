@@ -6,11 +6,11 @@
 - 区分规划、已实现、已验证；历史验证不代表本次重新验证。不要把会话中的建议当作已落地代码。
 - 当前产品没有每日手动打卡，采用每周反馈与七天计划；Java 管理权限和持久化，Python Runtime 分别调用 Health Agent 与 Weekly Plan Agent，结合六个 Skills 生成建议，计划由用户确认。
 - 规划来源会话：AI医疗项目规划（`6ae46934-2834-83ee-8cfe-9391a7fcabea`）。2026-11-25 已读取接口提供的最近 5 轮；需要更早决策时继续核实，不能宣称已读取完整历史。
-- 当前已有双 Agent Runtime、Skills 加载、计划 Schema 和安全中间件。2026-11-27 修复完整请求上下文、目标周校验、分类归一化、Skills 路径和 Java DTO 转换。FastAPI 仍只有 /health，Java 联调与完整安全验收尚未完成。
+- 当前已有双 Agent Runtime、Skills 加载、计划 Schema 和安全中间件。2026-11-27 修复完整请求上下文、目标周校验、分类归一化、Skills 路径和 Java DTO 转换。FastAPI 已提供 /health 和 /api/v1/agent/chat；Java 联调与完整安全验收尚未完成。
 - run_weekly_plan 接收 WeeklyPlanRequest，调用方必须提供 mode、weekStartDate、confirmedProfile、healthGoals，以及模式要求的反馈/历史计划；READY 的 data 是显式转换后的 Java 草稿 DTO。不要直接提交内部 WeeklyPlan.model_dump()。
 - 2026-12-01 意图审查修复：L1 只直接执行明确健康计划对象；纯否定只匹配完整取消表达，附带请求交给 L2。同周草稿调整使用 operation=ADJUST、mode=MANUAL 及 targetPlan（planId、version、status=DRAFT、plan），previousPlan 仍必须早于目标周。READY 的 adjustment_target 保留调整依据；Java 保存前的归属/状态/版本复核与联调尚未完成，详见两份手册。
 - Python 离线回归与真实模型测试分开执行；真实验证需 DeepSeek 与 Qwen3Guard，使用虚构资料。不得以时长未增加推断强度、动作或健康限制均安全。具体命令与结果记录在两份手册第三章。
-- Agent 测试按功能放在 tests/guardrails、intent、memory、planning、runtime、skills，共享数据放 tests/shared，手工脚本放 tests/manual。pytest 默认排除 live 标记；新增真实服务测试应标记 live。目录和运行命令见 healthpilot-agent/tests/README.md。
+- Agent 测试按功能放在 tests/api、infrastructure、services、guardrails、intent、memory、planning、runtime、skills，共享数据放 tests/shared，手工脚本放 tests/manual。pytest 默认排除 live 标记；新增真实服务测试应标记 live。目录和运行命令见 healthpilot-agent/tests/README.md。
 - 2026-11-27 配置重构已到 cc178f0，统一使用 GUARD_* 环境配置。安全护栏按规划暂时冻结；2026-12-03 工作区已接入内存 Checkpointer 和安全状态指针，数据库持久化、远程安全服务实际联调仍待验证。保留 .env 忽略、.env.example 跟踪及 run.md 本地忽略规则。
 - 短期记忆集成测试保留真实 InMemorySaver、安全状态准备/提交及恢复逻辑；仅 Mock Agent 单元测试显式使用 tests/shared/checkpoint_fixtures.py，不全局模拟 Checkpoint。2026-12-03 旧测试适配未修改生产代码，三目录离线回归236项通过、15项真实服务测试排除，详情见两份手册。
 - 2026-12-03 L2 classifier 内部已贯通 history 参数（ContextMessage 列表）；纯否定优先，有历史时由模型判断是否仍需澄清，仅保留 _build_prompt 构造消息。较早独立回归128项通过、11项真实模型测试排除为历史记录；上层接入已由下述最终集成完成。
@@ -21,3 +21,10 @@
 - 2026-12-03 后续两项P2修复：直接 run_health_chat 也审查当前输入及安全历史组合；仅在同一请求、相同文本/会话/Agent/注册表/安全快照/澄清内容下复用通过结果，失败不缓存。澄清问答经输出审查后存入独立 ClarificationStore，下一轮合并并组合审查，咨询 Agent 同时获得问答；澄清不创建或推进安全 Checkpoint。
 - 待澄清记录在咨询成功、明确取消/转入其他业务、指针变化/删除时清除；输出拒绝、提交失败、分类服务异常保留重试。保留会话锁、窗口限制和读取失败停止原则；记录仍仅进程内存。最新七目录离线回归547项收集、520通过、0失败、27项live排除，7.01秒；未调用真实服务、未提交。Mock Agent 新增输入审查依赖仅显式使用 tests/shared/safety_fixtures.py 隔离。
 - 文档不写入真实密码、API Key、JWT 或用户健康数据。保留用户已有改动与 Git 跟踪选择，不自动提交。
+- 2026-12-08 工程验收：Chat API 保持同步 Runtime，Adapter 仅 READY 暴露业务数据；/health 为无阻塞异步端点。Lifespan 配置 AnyIO 容量，Qwen/Qwen3Guard 共享 local_model_limiter，双 Agent/记忆提取/非健康问答共享 deepseek_limiter。LimitedChatOpenAI 的同步、异步和流式入口均受限，流生命周期内持有名额。业务 API 未做全链路异步重构。
+- 2026-12-08 最终全 tests/ 离线验收698项收集、671通过、0失败、27项live排除、8.96秒，新增65项。旧跨会话测试显式设置模型容量2保留并行断言；6条非健康计划测试补齐普通模型替身。初始基线存在未隔离模型调用，不能作为严格离线证据；最终非live测试通过 tests/conftest.py 拦截真实HTTP，未绕过状态或安全检查。版本/风险见手册3.12节；未暂存、提交或推送。
+- 模型排队超时不等于请求总超时；线程池/会话锁等待无超时，客户端取消不保证停止同步线程，后续成功安全提交仍可能发生。当前无请求幂等、API会话归属鉴权、数据库持久化及状态回收；限单进程单Worker，Redis留下一阶段。真实负载与模型能力待用户参与验收。
+- 2026-12-09 Redis阶段更新上述“留下一阶段”状态：共享BlockingConnectionPool、JSON/Cache Aside、SingleFlight及Redis Lua全局限流已实现并完成本机验收；缓存尚未接入Java健康数据源。Chat仅启用全局限流，429/503阻止Runtime，不接受未经认证客户端user_id作为个人限流身份。
+- 缓存通过进程内失效版本抑制旧读取回填，不保证跨进程强一致；在途读取/Follower仍可返回旧快照，删除失败可能陈旧到TTL到期。SingleFlight仅进程内，Follower超时不取消Leader。Redis命令不自动重试，避免EVAL响应丢失后重复扣额；请求幂等仍未实现。Lifespan关闭屏蔽AnyIO取消并恢复线程容量。
+- Redis验收新增59项，874项收集、847通过、0失败/错误/跳过、27项live排除、12.88秒；其中18项实际访问本机Redis7.4.12，redis-py8.2.0已写依赖。tests/infrastructure合并为concurrency、redis_client、lifespan、cache、singleflight、rate_limiter六文件；原815项有效测试全部保留。详见开发手册3.13节和docs/reports/redis-acceptance-2026-12-09.md。
+- 真实本机Redis测试标记redis并要求TEST_REDIS_URL，使用独立healthpilot:test:<uuid>前缀及TTL，仅清理本例Key，禁止清库；未配置时明确跳过。普通测试禁止真实Redis命令，所有非live测试仍禁止真实模型HTTP。10/40/100并发指标使用模拟数据源与Mock模型，不是真实推理吞吐量；未提交Git。Redis全局限流不改变进程内会话/模型容量边界，仍限单Worker。

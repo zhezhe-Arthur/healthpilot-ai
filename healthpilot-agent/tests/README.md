@@ -1,11 +1,11 @@
 # Agent 测试目录
 
-按功能组织测试；文件保留原名称，便于查找。
+按功能组织测试；2026-12-09合并基础设施模块，原有效测试和断言保留。
 
 | 目录 | 内容 |
 |---|---|
-| `api/` | Chat 请求/响应契约、Adapter、Lifespan、线程饱和及客户端取消行为 |
-| `infrastructure/` | 模型容量、队列超时、资源竞争、重试、LangChain/DeepAgents 兼容性与真实内存安全恢复 |
+| `api/` | Chat 请求/响应契约、Adapter、HTTP限流、线程饱和及客户端取消行为 |
+| `infrastructure/` | 六个测试文件：concurrency、redis_client、lifespan、cache、singleflight、rate_limiter；包含真实内存安全恢复与Redis集成 |
 | `services/` | 非健康领域轻量问答输出与异常行为 |
 | `guardrails/` | 安全模型配置、响应解析、中间件、降级回复及真实安全模型用例 |
 | `intent/` | 意图规则、分类器模拟测试和真实小模型用例 |
@@ -37,7 +37,7 @@ python -m pytest tests/intent/ tests/memory/ tests/runtime/ tests/guardrails/ te
 python -m pytest --collect-only -q -m ''
 ```
 
-真实服务用例使用 `@pytest.mark.live`。运行以下命令前，先配置实际模型服务；调用可能产生费用：
+真实模型服务用例使用 `@pytest.mark.live`；本地Redis用例使用独立的 `@pytest.mark.redis`，不能为测试Redis启用live。运行以下真实模型命令前，先配置实际服务并获得用户授权；调用可能产生费用：
 
 ```powershell
 $env:RUN_LLM_TESTS = '1'
@@ -59,7 +59,23 @@ python -m tests.manual.inspect_skills
 
 该脚本会直接调用模型，不受 pytest 标记控制。
 
-新增测试放入对应功能目录。真实网络调用必须标记 `live`；混合文件只标记真实调用函数，不排除同文件中的离线用例。共享数据从 `tests.shared.plan_fixtures` 导入，共享路径从 `tests.shared.paths` 导入，不从其他测试文件借用辅助函数。
+新增测试放入对应功能目录。真实模型调用必须标记 `live`；Redis本地集成标记 `redis`；混合文件只标记相应函数，不排除同文件中的单元用例。共享数据从 `tests.shared.plan_fixtures` 导入，共享路径从 `tests.shared.paths` 导入，不从其他测试文件借用辅助函数。
+
+2026-12-09 最新验收：**874项收集、847通过、0失败/错误/跳过、27项live排除，12.88秒**。包含18项真实Redis，其余829项为模拟/单元/本地ASGI测试；新增59项。合并前后原815项全部保留。基础设施文件从11个合并为6个，HTTP限流移到api，线程池/Lifespan集中到infrastructure/test_lifespan.py。迁移和压力指标详见 [验收报告](../../docs/reports/redis-acceptance-2026-12-09.md)。
+
+```powershell
+# 全量单元 + 本机Redis集成，仍禁止真实模型HTTP
+$env:TEST_REDIS_URL = 'redis://127.0.0.1:6379/0'
+try {
+    python -m pytest tests/ -m "not live" -v --tb=short -ra
+} finally {
+    Remove-Item Env:TEST_REDIS_URL -ErrorAction SilentlyContinue
+}
+# 不需要Redis服务的纯隔离回归
+python -m pytest tests/ -m "not live and not redis" -v --tb=short
+```
+
+不设置TEST_REDIS_URL时18项Redis用例明确跳过。真实测试只允许本机地址，使用随机 `healthpilot:test:<uuid>` 前缀和TTL，只删除自己的Key，禁止FLUSHALL/FLUSHDB。`redis_network_boundary` 阻止普通测试意外扣减开发环境额度；API契约测试显式引用 `shared/redis_fixtures.py`，不全局跳过限流。`cache_fixtures.py` 提供线程安全字典替身。以下为历史结果。
 
 2026-12-08 最新完整工程验收：**698项收集、671通过、0失败、27项live排除，8.96秒**，新增65项。覆盖并发与重复释放、流式/异步/批调用、SDK重试、真实DeepAgents结构化计划、模型失败与安全状态恢复、Qwen/Guard竞争、线程池饱和及客户端超时。当前兼容性基于本机版本，详见开发手册3.12节；不是实际模型能力或生产吞吐量验证。
 

@@ -5,6 +5,8 @@ from redis import (
 )
 
 from app.config import settings
+from redis.backoff import NoBackoff
+from redis.retry import Retry
 
 
 # ==========================================
@@ -43,6 +45,8 @@ redis_pool = BlockingConnectionPool.from_url(
 
     # 自动将 bytes 转换为字符串
     decode_responses=True,
+    # EVAL 已执行但响应丢失时不能自动重试，否则会再次消耗额度。
+    retry=Retry(NoBackoff(), 0),
 )
 
 

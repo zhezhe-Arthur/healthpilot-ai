@@ -71,7 +71,7 @@ local count = redis.call('ZCARD', key)
 -- 如果已经达到限流阈值
 if count >= limit then
 
-    -- 获取最早的请求时间
+    -- 阈值降低时需等 count-limit+1 条过期，取零起始的 count-limit 位置。
     local index = count - limit
 
     local oldest = redis.call(
@@ -177,7 +177,19 @@ class SlidingWindowRateLimiter:
                 "请求限流服务暂时不可用"
             ) from exc
 
-        # 解析 Lua 返回结果
+        # 不用 bool("0") 等宽松转换判断放行；异常协议统一 Fail-Closed。
+        if (
+            not isinstance(result, (list, tuple))
+            or len(result) != 3
+            or any(type(value) is not int for value in result)
+            or not (
+                (result[0] == 1 and 0 <= result[1] < limit and result[2] == 0)
+                or (result[0] == 0 and result[1] == 0 and 1 <= result[2] <= window_seconds)
+            )
+        ):
+            logger.error("Redis 限流返回格式无效")
+            raise RateLimiterUnavailableError("请求限流服务暂时不可用")
+
         allowed, remaining, retry_after = result
 
         return RateLimitResult(

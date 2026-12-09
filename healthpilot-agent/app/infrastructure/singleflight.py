@@ -1,9 +1,8 @@
 
 from concurrent.futures import Future
+import math
 from threading import Lock
 from typing import Any, Callable, TypeVar, cast
-
-from app.config import settings
 
 T = TypeVar("T")
 
@@ -46,7 +45,16 @@ class SingleFlight:
             等待 Future 的执行结果。
         """
 
-        if timeout <= 0:
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("任务 Key 不能为空")
+        if not callable(loader):
+            raise TypeError("loader 必须可调用")
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout <= 0
+        ):
             raise ValueError(
                 "等待时间必须大于0"
             )

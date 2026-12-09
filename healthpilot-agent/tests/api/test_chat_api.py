@@ -423,3 +423,7 @@ def test_chat_openapi(client):
 
     # 确认支持 POST 请求
     assert "post" in schema["paths"][CHAT_URL]
+
+
+from tests.shared.redis_fixtures import redis_lifecycle, allow_global_limit
+pytestmark = pytest.mark.usefixtures("redis_lifecycle", "allow_global_limit")

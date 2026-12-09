@@ -7,6 +7,53 @@ from redis import BlockingConnectionPool
 from redis.exceptions import ConnectionError
 
 from app.infrastructure import redis_client as module
+from tests.shared.redis_fixtures import redis_case
+
+
+def test_mutating_commands_have_no_automatic_retry():
+    connection = module.redis_pool.make_connection()
+    try:
+        assert connection.retry.get_retries() == 0
+    finally:
+        connection.disconnect()
+
+
+@pytest.mark.redis
+def test_pool_wait_timeout_and_recovery(redis_case):
+    from redis import BlockingConnectionPool, Redis
+    from redis.exceptions import ConnectionError
+    from redis.retry import Retry
+    from redis.backoff import NoBackoff
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from queue import LifoQueue
+
+    waiting = Event()
+
+    class ObservedQueue(LifoQueue):
+        def get(self, *args, **kwargs):
+            if self.empty():
+                waiting.set()
+            return super().get(*args, **kwargs)
+
+    pool = BlockingConnectionPool.from_url(redis_case.url, max_connections=1, timeout=0.05,
+        socket_connect_timeout=1, socket_timeout=1, queue_class=ObservedQueue, retry=Retry(NoBackoff(), 0))
+    client = Redis(connection_pool=pool)
+    held = pool.get_connection()
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            task = executor.submit(client.ping)
+            assert waiting.wait(2)
+            with pytest.raises(ConnectionError, match="No connection available"):
+                task.result(2)
+        pool.release(held)
+        held = None
+        assert client.ping()
+    finally:
+        if held is not None:
+            pool.release(held)
+        client.close()
+        pool.disconnect()
 from app.config import settings
 
 

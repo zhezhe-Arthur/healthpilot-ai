@@ -14,6 +14,117 @@ from app.infrastructure.singleflight import (
     SingleFlight,
     SingleFlightTimeoutError,
 )
+from tests.shared.cache_fixtures import memory_redis
+
+
+@pytest.mark.parametrize("threads", [10, 40, 100])
+@pytest.mark.parametrize("redis_down", [False, True])
+def test_many_followers_share_one_loader(monkeypatch, memory_redis, threads, redis_down):
+    from app.infrastructure import singleflight as module, cache
+    from redis.exceptions import ConnectionError
+    entered, release = threading.Event(), threading.Event()
+    all_followers = threading.Event()
+    count_lock = threading.Lock()
+    waiting = 0
+
+    class ObservedFuture(Future):
+        def result(self, timeout=None):
+            nonlocal waiting
+            with count_lock:
+                waiting += 1
+                if waiting == threads - 1:
+                    all_followers.set()
+            return super().result(timeout)
+
+    monkeypatch.setattr(module, "Future", ObservedFuture)
+    sf = SingleFlight()
+    monkeypatch.setattr(cache, "cache_singleflight", sf)
+    if redis_down:
+        monkeypatch.setattr(cache, "get_redis_client", Mock(side_effect=ConnectionError("offline")))
+
+    def load():
+        entered.set()
+        assert release.wait(5)
+        return {"data": "synthetic"}
+
+    loader = Mock(side_effect=load)
+    with ThreadPoolExecutor(max_workers=threads) as pool:
+        leader = pool.submit(cache.get_or_load, "shared", loader)
+        tasks = []
+        try:
+            assert entered.wait(2)
+            tasks = [pool.submit(cache.get_or_load, "shared", loader) for _ in range(threads - 1)]
+            assert all_followers.wait(3)
+        finally:
+            release.set()
+        assert all(task.result(3) == {"data": "synthetic"} for task in [leader, *tasks])
+    loader.assert_called_once()
+    assert not sf._inflight
+
+
+@pytest.mark.parametrize("error", [ValueError("source failed"), TimeoutError("source timeout")])
+def test_leader_exception_reaches_follower_and_cleans_dictionary(monkeypatch, error):
+    from app.infrastructure import singleflight as module
+    entered, waiting, release = threading.Event(), threading.Event(), threading.Event()
+
+    class ObservedFuture(Future):
+        def result(self, timeout=None):
+            waiting.set()
+            return super().result(timeout)
+
+    monkeypatch.setattr(module, "Future", ObservedFuture)
+    sf = SingleFlight()
+
+    def loader():
+        entered.set()
+        assert release.wait(3)
+        raise error
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        leader = pool.submit(sf.run, "key", loader)
+        try:
+            assert entered.wait(2)
+            follower = pool.submit(sf.run, "key", loader)
+            assert waiting.wait(2)
+        finally:
+            release.set()
+        for task in (leader, follower):
+            with pytest.raises(type(error)) as caught:
+                task.result(2)
+            assert caught.value is error
+    assert not sf._inflight
+
+
+def test_completion_at_timeout_boundary_keeps_completed_result():
+    sf = SingleFlight()
+    future = Future()
+    future.set_result("completed")
+    original = future.result
+    future.result = Mock(side_effect=[TimeoutError(), "completed"])
+    sf._inflight["key"] = future
+    try:
+        assert sf.run("key", lambda: pytest.fail("must not start another loader")) == "completed"
+        assert future.result.call_count == 2
+        assert original() == "completed"
+    finally:
+        sf._inflight.clear()
+
+
+@pytest.mark.parametrize("timeout", [0, -1, True, float("nan"), float("inf"), "1"])
+def test_invalid_wait_timeout(timeout):
+    with pytest.raises(ValueError):
+        SingleFlight().run("key", lambda: None, timeout=timeout)
+
+
+@pytest.mark.parametrize("key", ["", "  ", None, 123])
+def test_invalid_task_key(key):
+    with pytest.raises(ValueError):
+        SingleFlight().run(key, lambda: None)
+
+
+def test_invalid_task_loader():
+    with pytest.raises(TypeError):
+        SingleFlight().run("key", None)
 
 
 # ==========================================

@@ -1,6 +1,6 @@
 # HealthPilot AI 开发手册
 
-> 版本：v1.8 · 2026-12-03
+> 版本：v1.10 · 2026-12-09
 > 范围：第一章 Server（Java 服务）；第二章 Docker（WSL2、Docker Desktop、OpenSandbox）；第三章 HealthPilot-agent（Python AI 服务）
 > 本手册记录**项目开发架构、设计约束、实现状态及技术原理**。日常启动与故障处理见《HealthPilot AI 运行手册》。
 
@@ -258,12 +258,18 @@ osb sandbox create
 - **Runtime**：安全历史惰性加载、组合上下文审查、L1/L2 路由、同会话串行执行及本次执行 Checkpoint 提交；同时负责计划请求校验、目标周核对、确定性业务规则及 Java DTO 转换。安全服务重试耗尽返回 REVIEW，不放行。
 - **Java**：负责用户授权、已确认画像和历史计划的可信来源、最终校验、保存 DRAFT 与用户确认。Python 不直接写业务数据库。
 
-两个入口都配置 Skills 与 SafetyMiddleware，禁用通用子 Agent；不是由一个 Agent 自动委派另一个。FastAPI 当前仍只有 GET /health，尚未暴露 Runtime 业务接口或完成 Java 服务间调用。OpenSandbox 尚未接入这条链路。
+两个入口都配置 Skills 与 SafetyMiddleware，禁用通用子 Agent；不是由一个 Agent 自动委派另一个。FastAPI 已提供 GET /health 与 POST /api/v1/agent/chat，Chat API 调用 run_request。非健康领域由受限的普通模型提供轻量问答，不使用健康历史、Skills、工具或 Checkpointer。Java 服务间调用与计划保存联调仍未完成，OpenSandbox 尚未接入这条链路。
 
 ### 3.2 当前模块
 
 | 文件 | 职责 |
 |---|---|
+| app/main.py | 应用工厂、路由注册、Lifespan 设置并恢复 AnyIO 同步线程容量 |
+| app/api/chat.py、app/schemas/chat.py | HTTP 请求校验、Runtime 调用及响应 Adapter；非 READY 不返回业务数据 |
+| app/infrastructure/concurrency.py、chat_model.py | 本地/DeepSeek 两个进程内共享限制器、受限 LangChain 模型 |
+| app/services/out_of_scope.py | 非健康领域轻量问答；输出仍须经过安全审查 |
+| app/infrastructure/redis_client.py、cache.py、singleflight.py | 共享连接池、JSON/Cache Aside、进程内请求合并及失效回填保护；尚未接入健康业务数据源 |
+| app/infrastructure/rate_limiter.py | Redis Lua 滑动窗口；Chat API 全局限流，可信用户限流辅助入口尚未接入鉴权 |
 | app/runtime.py | run_request 统一路由、run_health_chat 与 run_weekly_plan；返回 READY / REVIEW / REJECT |
 | app/intent/rules.py、classifier.py、resolver.py、router.py | L1 明确规则、L2 小模型、结果协调与业务路由 |
 | app/agent/health_agent.py | 对话 Agent、Skills 后端及待确认记忆提取 |
@@ -469,9 +475,80 @@ Mock Agent 单元测试显式使用 tests/shared/safety_fixtures.py 隔离新增
 
 当前边界不变：澄清记录也是进程内存，重启丢失，未实现数据库、跨进程协调、过期回收或用户归属鉴权；组合审查仍是有限普通消息窗口，不证明全部 Agent State、工具消息或真实模型能力安全。本轮未暂存、提交或推送，run.md 保持本地忽略，既有 Maven 编译产物改动保留。
 
-### 3.12 历史资料记录
+### 3.12 Chat API 与模型并发工程验收（2026-12-08）
 
-以下保留2026-11-26采集记录，其中“未接入”仅表示当时状态；当前实现以3.1～3.11节为准。资料来源核对不代表临床审核。
+本节保留当时的文件名、进度及结果；Redis阶段与测试重组以3.13节为准。
+
+验收基于本地 HEAD `96e80a0`，同时覆盖新增 OUT_OF_SCOPE 及 Chat API。本次修复保持同步 Chat Runtime、双 Agent、L1/L2、现有安全策略及内存 Checkpointer，不引入 Redis、多 Worker、消息队列或数据库持久化。
+
+**接口与架构。** `ChatRequest` 仅接受 message（去首尾空白后1—12000字符）、可选 thread_id（去空白后1—128字符），禁止额外字段。客户端不能注入计划、历史、模型或跳过安全审查参数。`ChatResponse` 暴露 status、thread_id、intent、data、messages、memory_candidates、adjustment_target，不暴露内部 RouteResult。业务 REVIEW / REJECT 使用 HTTP 200，且 Adapter 清空 data、候选记忆及调整目标；请求校验失败 HTTP 422，未处理的内部异常 HTTP 500 并隐藏详情。调用方须检查业务 status，不能只检查 HTTP 200。Chat API 没有可信计划参数，因此生成/调整计划仍返回 REVIEW，不能把该接口视为计划保存入口。
+
+```text
+POST /api/v1/agent/chat → AnyIO 同步工作线程 → run_request → 会话 RLock
+  → 输入/上下文安全审查 → L1，必要时 L2 → 业务路由
+  → Health Agent / Weekly Plan Agent / OUT_OF_SCOPE
+  → 输出安全审查 → 核验本次完整 Checkpoint 后提交（仅健康咨询）
+
+Qwen 意图模型 + Qwen3Guard → 同一个 local_model_limiter
+Health Agent + Weekly Plan Agent + 记忆提取 + OUT_OF_SCOPE
+  → LimitedChatOpenAI → 同一个 deepseek_limiter
+GET /health → 无阻塞异步端点，不占用聊天工作线程
+```
+
+**资源边界。** Lifespan 在当前事件循环设置 AnyIO 默认线程容量，退出时恢复，异常退出也恢复；线程容量不等于模型并发容量。两个限制器都使用 BoundedSemaphore，获取失败不释放，获取成功后在 finally 释放；超时不会越过限制访问模型，重复上下文退出不会增加容量。本地限制器即使配置不同服务地址仍共享，暂不按主机拆分。模型 SDK 自身重试保持 DeepSeek 名额；本地 HTTP 重试在每次调用结束后释放，重试等待不占用名额。Qwen/Qwen3Guard 排队超时不再重复排队。
+
+**确认并修复的问题。**
+
+- LimitedChatOpenAI 原先只覆盖 `_generate`，实际复现 stream / ainvoke / astream 绕过限制。补齐 `_stream`、`_agenerate`、`_astream`，流式名额覆盖实际迭代生命周期；保留显式 run_manager 参数与框架回调。异步边界用同一个信号量进行非阻塞短间隔等待，取消不遗留后台获取任务；业务 API 没有改为异步编排。
+- `/health` 原为同步端点，会在聊天线程池饱和时一起等待。改为异步只读端点，测试实际占满聊天线程后仍可获取健康响应。
+- 限制器构造参数原可接受小数容量与非有限超时。现在拒绝布尔/非整数容量、非有限或非正超时；Settings 现有范围约束保持。删除 config.py 末尾未生效的重复 Field 定义。
+- `.env.example` 缺少四个模型容量/排队配置，现已补齐并明确单位及作用域。线程池示例100与代码默认40的区别已注明，不修改真实 .env。
+- 旧跨会话测试在 HTTP 模拟器内等待两个请求，但默认本地容量1使第二个请求无法进入。该用例显式使用独立容量2，保留并行与隔离断言；新增容量1的 Qwen/Guard 竞争测试验证串行和 Fail-Closed。
+- 6条旧非健康计划用例未隔离新加入的普通模型调用，可能访问真实 DeepSeek。现显式注入模拟模型并断言实际回答，新增非 live 测试的 HTTP 传输拦截；意外联网直接令测试失败，包括后台线程尝试，不能被 Runtime 的成功降级掩盖。它不 Mock 状态管理或安全审查。
+
+**自动化结果。** 初始基线633项收集，605通过、1失败、27排除；这次基线包含上述未隔离调用，不能作为严格离线证据，也无法据此确认是否产生模型费用。修复后按指定命令 `python -m pytest tests/ -m "not live" -v --tb=short` 完整运行：**698项收集、671通过、0失败、27项live排除，8.96秒**。最终运行禁止真实 HTTP，新增65项，不代表真实模型能力、吞吐量或医疗安全验收。原有断言均保留，未运行 Java、数据库或真实模型专项验收。
+
+| 新增用例位置 | 数量 | 核心证据 |
+|---|---:|---|
+| tests/infrastructure/test_concurrency.py | 12 | 非法参数、重复释放、同步/异步竞争、排队及执行取消 |
+| tests/infrastructure/test_chat_model_paths.py | 20 | 公共调用入口、bind/tools/结构化输出、真实 SDK 模拟 HTTP 重试、流关闭/异常、批调用、DeepAgents 执行图及安全恢复、ToolStrategy 到 Java DTO |
+| tests/infrastructure/test_concurrency_config.py | 15 | 配置范围、有限值、环境变量名和秒单位 |
+| tests/infrastructure/test_resource_contention.py | 7 | Qwen 占用时 Guard 严格拒绝放行、重试前释放、四类生产 DeepSeek 调用共享容量 |
+| tests/api/test_capacity_behavior.py | 11 | 线程池饱和、模型队列、客户端截止时间、Lifespan 异常恢复、非法请求契约 |
+
+实际执行环境：Python 3.12.9、pytest 9.2.0、FastAPI 0.165.0、Starlette 1.10.0、AnyIO 4.16.0、HTTPX 0.28.1、OpenAI SDK 3.59.0、LangChain 1.5.2、langchain-core 1.8.4、langchain-openai 1.8.5、LangGraph 1.2.24、DeepAgents 0.7.41、Pydantic 2.14.4。真实 SDK/DeepAgents 图配合模拟 HTTP 通过，不仅是 Mock 父类方法通过；requirements.txt 尚未锁版本，升级后需要重跑兼容性回归。
+
+**尚未解决的边界与后续进度。**
+
+- 本轮完成单进程离线工程验收，不是生产容量验收。没有全局请求截止时间、有界入口等待队列或会话锁等待超时；模型排队超时从获得工作线程、进入模型调用后才开始。提高线程容量不会提高单个 GPU 的吞吐量，可能增加等待和内存占用。信号量不保证公平调度。
+- 模型 HTTP 超时/重试与排队分别计时，不能把 GUARD_TIMEOUT、INTENT_TIMEOUT 或 DeepSeek timeout=60/max_retries=2 当作整个请求上限。SDK超时约束连接/读写等待，实际调用还可能含多个模型步骤和重试。
+- 客户端取消/网关超时不能自动终止已经运行的同步线程；模型名额继续保持到执行结束。该请求若后来成功通过安全检查，仍可能提交自身 Checkpoint；尚无请求幂等与取消事务语义。不能因客户端没收到响应就断言未执行，自动重试存在重复轮次风险。
+- 安全模型过载在输入、上下文或输出阶段均 Fail-Closed；未审查的模型回答不返回、不推进安全指针。普通 OUT_OF_SCOPE 模型故障沿用固定文本降级；健康记忆提取失败只丢弃候选并提示，保留已审查且已提交的聊天回复。这两者不能推广为允许绕过安全服务。
+- API 尚无用户认证及 thread_id 归属授权，必须继续绑定本机/可信服务边界，Java 归属校验与联调仍待完成。内存会话、指针、锁及限制器只在单进程有效，未提供持久化、过期回收或跨进程协调；Redis 留下一阶段。安全指针仍不代表整个 Agent State 已审查。
+
+本次未暂存、提交或推送。保留开始时4个 Maven target 文件改动；run.md 按现有规则仅本地维护。真实 Ollama/DeepSeek、远程部署、Java 联调与实际负载验收留待用户参与。
+
+### 3.13 Redis 基础设施工程验收（2026-12-09）
+
+基于 `e91c6f6` 审查现有实现，不重新设计Agent/Runtime。完整修改清单、测试迁移和压力数据见 [Redis验收报告](reports/redis-acceptance-2026-12-09.md)及 [原始指标JSON](reports/redis-benchmark-2026-12-09.json)。
+
+当前链路为 `Chat全局限流依赖 → Redis Lua → 允许时调用Runtime`。同一请求只检查一次，全局超额HTTP429并提供Retry-After，Redis/协议异常HTTP503，两者均不进入Runtime；/health不扣额度。当前无可信认证接入，所以只启用全局限流，用户辅助函数不能接收未经认证的客户端ID。缓存/SingleFlight是通用基础设施，尚未连接Java健康数据源。
+
+Redis客户端使用进程共享BlockingConnectionPool，连接等待、建连、读写分别设限。命令自动重试明确为0，避免非幂等EVAL在响应丢失后重复扣减。Lifespan启动检查连通性，Redis不可用仍允许健康端点启动，Chat保持Fail-Closed；关闭使用AnyIO取消屏蔽并恢复线程容量。安全模型和DeepSeek并发限制仍由原进程内信号量控制，不是Redis分布式模型信号量。
+
+本轮修复：依赖文件遗漏redis、环境模板缺少全局限流参数；异常Lua响应可能被bool转换误放行；SingleFlight非法等待值；缓存非标准JSON读取；同进程失效后的旧读取回填；生命周期取消清理。清除重复限流入口与导入，保留唯一Chat依赖。Lua本身已有正确的count-limit下标，通过真实Redis验证阈值降低时retry_after需等到足够数量记录过期，未重写算法。
+
+缓存增加按Key的进程内失效版本，填充完成后若版本变化则放弃回填；写入和失效互斥，弱引用状态在任务完成后回收。正在执行的读取/Follower仍可能得到旧快照，跨进程写入及删除失败仍存在陈旧数据风险；**不是严格强一致**。SingleFlight只共享相同Key的在途任务，Follower等待超时不终止Leader，业务数据源还需自己的超时。
+
+测试从11个基础设施文件合并为6个：concurrency、redis_client、lifespan、cache、singleflight、rate_limiter，HTTP限流测试移至api。迁移前后原815项全部保留；新增59项。最终**874项收集、847通过、0失败/错误/跳过、27项live排除，12.88秒**，其中18项连接真实本机Redis7.4.12；redis-py8.2.0已写入依赖。真实模型HTTP从本轮开始即被拦截，没有付费调用。
+
+10/40/100并发压测中，冷缓存每组回源1次，热缓存GET命中率100%；API设置半数阈值后分别准确放行5/20/50次。正常场景没有请求异常或池超时；容量1的池被主动占满后，10/40/100次获取均按预期超时。详细均值、P50/P95/P99、吞吐、GET命中、池队列等待和错误计数见报告；这只是模拟业务与模型下的本机基础设施吞吐量。
+
+结论：满足当前单进程开发联调需求，不能直接作为生产验收。后续需可信鉴权、缓存失效协议、入口与源超时、监控、可复现依赖及实际环境容量验证。Redis故障切换、限流Key丢失/驱逐、两个用户/全局限流调用的非原子额度语义尚待处理；不因已使用Redis就开放多Worker。真实Java/健康数据、模型能力及生产网络负载未验证。未暂存或提交，保留既有文档改动、Maven产物和run.md忽略规则。
+
+### 3.14 历史资料记录
+
+以下保留2026-11-26采集记录，其中“未接入”仅表示当时状态；当前实现以3.1～3.13节为准。资料来源核对不代表临床审核。
 
 2026-11-26 本地检查确认六个 Skill 各已有 SKILL.md、safety.md 和两份基础参考文件，共 24 份用户已有文件。现有 health_agent.py 尚未配置 Skills 加载；文件存在不等于运行接入已完成。
 

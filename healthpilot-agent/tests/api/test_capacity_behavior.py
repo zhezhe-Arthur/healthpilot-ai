@@ -133,3 +133,7 @@ def test_chat_rejects_untrusted_contract_fields_before_runtime(monkeypatch, payl
     with TestClient(create_app()) as client:
         assert client.post("/api/v1/agent/chat", json=payload).status_code == 422
     execute.assert_not_called()
+
+
+from tests.shared.redis_fixtures import redis_lifecycle, allow_global_limit
+pytestmark = pytest.mark.usefixtures("redis_lifecycle", "allow_global_limit")

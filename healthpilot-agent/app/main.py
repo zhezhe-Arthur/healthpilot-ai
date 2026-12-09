@@ -1,9 +1,10 @@
-from fastapi import FastAPI, Depends, Request
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 import logging
 
 from anyio import to_thread
+from anyio import CancelScope
 
 from contextlib import asynccontextmanager
 
@@ -24,8 +25,6 @@ from app.infrastructure.redis_client import ping_redis, close_redis
 from app.infrastructure.rate_limiter import (
     RateLimitExceededError,
     RateLimiterUnavailableError,
-    check_global_rate_limit,
-    enforce_chat_rate_limit,
 )
 
 # 初始化日志对象
@@ -77,8 +76,7 @@ async def lifespan(app: FastAPI):
                     "Redis 健康检查失败，应用继续启动"
                 )
         except RedisError as exc:
-            # Redis 当前属于辅助缓存服务
-            # 连接失败不阻止应用启动
+            # 允许健康检查启动；Chat 请求的限流依赖仍严格返回503。
             logger.warning(
                 "Redis 不可用，应用继续启动：%s",
                 type(exc).__name__,
@@ -88,9 +86,8 @@ async def lifespan(app: FastAPI):
     finally:
         try:
             # 释放 Redis 连接资源
-            await to_thread.run_sync(
-                close_redis
-            )
+            with CancelScope(shield=True):
+                await to_thread.run_sync(close_redis)
 
             logger.info(
                 "Redis 连接资源已释放"
@@ -103,17 +100,6 @@ async def lifespan(app: FastAPI):
                 "AnyIO 线程池容量已恢复：%s",
                 original_tokens,
             )
-
-def require_global_rate_limit() -> None:
-
-    result = check_global_rate_limit()
-
-    if not result.allowed:
-
-        raise RateLimitExceededError(
-            scope="global",
-            result=result,
-        )
 
 def create_app() -> FastAPI:
     """

@@ -5,3 +5,4 @@ deepagents
 langchain-openai
 pytest
 PyYAML
+redis==8.2.0
