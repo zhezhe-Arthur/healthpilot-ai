@@ -1,3 +1,13 @@
+from fastapi import (
+    APIRouter,
+    HTTPException,
+    Depends,
+)
+
+from app.infrastructure.rate_limiter import (
+    check_global_rate_limit,
+    RateLimitExceededError,
+)
 
 import logging
 
@@ -31,6 +41,21 @@ router = APIRouter(
     # Swagger 文档中的接口分组
     tags=["Agent"],
 )
+
+# 全局请求限流依赖
+def require_global_rate_limit() -> None:
+    """
+    在执行 Agent 之前检查全局请求额度。
+    """
+
+    result = check_global_rate_limit()
+
+    if not result.allowed:
+
+        raise RateLimitExceededError(
+            scope="global",
+            result=result,
+        )
 
 
 # 3. RuntimeResult 转换为 ChatResponse
@@ -96,7 +121,13 @@ def to_chat_response(
 
     # 声明接口响应结构
     response_model=ChatResponse,
+
+    # 执行接口之前进行全局限流检查
+    dependencies=[
+        Depends(require_global_rate_limit),
+    ],
 )
+
 def chat(
     request: ChatRequest,
 ) -> ChatResponse:

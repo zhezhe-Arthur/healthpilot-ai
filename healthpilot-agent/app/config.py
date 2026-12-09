@@ -57,6 +57,103 @@ class Settings(BaseSettings):
         le=120,
     )
 
+    # Redis 基础设施配置
+    redis_url: str = "redis://127.0.0.1:6379/0"
+
+    redis_max_connections: int = Field(
+        default=20,
+        ge=1,
+        le=500,
+    )
+
+    redis_pool_timeout: float = Field(
+        default=2.0,
+        gt=0,
+        le=60,
+    )
+
+    redis_connect_timeout: float = Field(
+        default=3.0,
+        gt=0,
+        le=60,
+    )
+
+    redis_socket_timeout: float = Field(
+        default=3.0,
+        gt=0,
+        le=60,
+    )
+
+    redis_health_check_interval: int = Field(
+        default=30,
+        ge=0,
+        le=3600,
+    )
+
+    # 缓存配置
+    cache_key_prefix: str = Field(
+        default="healthpilot:v1",
+        min_length=1,
+        max_length=100,
+    )
+
+    cache_default_ttl: int = Field(
+        default=300,
+        ge=1,
+        le=86400,
+    )
+    # 限制等待其他线程结果的时间
+    cache_singleflight_timeout: float = Field(
+        default=5.0,
+        gt=0,
+        le=120,
+    )
+
+    # 空值缓存
+    cache_negative_ttl: int = Field(
+        default=30,
+        ge=1,
+        le=300,
+    )
+
+    cache_ttl_jitter: int = Field(
+        default=60,
+        ge=0,
+        le=3600,
+    )
+
+    # Redis 请求限流配置
+    # 是否启用限流
+    rate_limit_enabled: bool = True
+
+    # 单用户最大请求数量
+    rate_limit_chat_max_requests: int = Field(
+        default=10,
+        ge=1,
+        le=10000,
+    )
+
+    # 单用户滑动窗口时间（秒）
+    rate_limit_chat_window_seconds: int = Field(
+        default=60,
+        ge=1,
+        le=86400,
+    )
+
+    # 全局最大请求数量（新增）
+    rate_limit_global_max_requests: int = Field(
+        default=60,
+        ge=1,
+        le=100000,
+    )
+
+    # 全局滑动窗口时间（秒）（新增）
+    rate_limit_global_window_seconds: int = Field(
+        default=60,
+        ge=1,
+        le=86400,
+    )
+
 
 settings = Settings()
 
