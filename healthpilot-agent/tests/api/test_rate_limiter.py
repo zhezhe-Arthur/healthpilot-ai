@@ -3,6 +3,8 @@ import pytest
 from fastapi.testclient import TestClient
 from app.infrastructure import rate_limiter as rl
 from tests.shared.redis_fixtures import redis_case, redis_lifecycle
+from tests.shared.api_fixtures import authenticated_test_app, owned_thread_stub, public_key_lifecycle, TEST_THREAD
+pytestmark = pytest.mark.usefixtures("owned_thread_stub")
 
 
 @pytest.mark.redis
@@ -11,9 +13,9 @@ def test_real_api_quota_consumed_once_and_rejections_stop_runtime(redis_case, re
     from app.api import chat
     from app.runtime import RuntimeResult
     monkeypatch.setattr(rl.settings, "rate_limit_global_max_requests", 2)
-    execute = Mock(return_value=RuntimeResult(status="READY", data="模拟回复"))
+    execute = Mock(return_value=RuntimeResult(status="READY", data="模拟回复", thread_id=TEST_THREAD))
     monkeypatch.setattr(chat, "run_request", execute)
-    with TestClient(main.create_app()) as client:
+    with TestClient(authenticated_test_app()) as client:
         for _ in range(2):
             assert client.post("/api/v1/agent/chat", json={"message": "测试"}).status_code == 200
         key = rl.build_cache_key("rate_limit", "chat", "global")
@@ -44,7 +46,7 @@ def test_connection_refused_api_fails_closed(redis_case, redis_lifecycle, monkey
     monkeypatch.setattr(rl, "get_redis_client", lambda: client)
     monkeypatch.setattr(chat, "run_request", execute)
     try:
-        with TestClient(main.create_app()) as app_client:
+        with TestClient(authenticated_test_app()) as app_client:
             response = app_client.post("/api/v1/agent/chat", json={"message": "测试"})
             assert response.status_code == 503
             assert response.json()["code"] == "RATE_LIMITER_UNAVAILABLE"
@@ -83,10 +85,11 @@ def api_mocks(monkeypatch):
         )
     )
 
+    monkeypatch.setattr(rl, "check_chat_rate_limit", Mock(return_value=rl.RateLimitResult(True, 10, 9, 0)))
     runtime_mock = Mock()
 
     monkeypatch.setattr(
-        chat_module,
+        rl,
         "check_global_rate_limit",
         rate_limit_mock,
     )
@@ -98,7 +101,7 @@ def api_mocks(monkeypatch):
     )
 
     return (
-        main.app,
+        authenticated_test_app(),
         rate_limit_mock,
         runtime_mock,
     )
@@ -220,7 +223,7 @@ def test_api_rate_limit_allowed(
     # 模拟 Runtime 执行成功
     runtime_mock.return_value = Mock(
         status="READY",
-        thread_id="test-thread",
+        thread_id=TEST_THREAD,
         route=None,
         data="你好",
         messages=[],
@@ -249,14 +252,14 @@ def test_api_rate_limit_allowed(
         assert body["data"] == "你好"
 
         assert body["thread_id"] == (
-            "test-thread"
+            TEST_THREAD
         )
 
         rate_limit_mock.assert_called_once()
 
         runtime_mock.assert_called_once_with(
             "你好",
-            thread_id=None,
+            thread_id=TEST_THREAD,
         )
 
     finally:

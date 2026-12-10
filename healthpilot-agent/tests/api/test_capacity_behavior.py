@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from app.api import chat
 from app.config import settings
 from app.infrastructure.concurrency import ModelConcurrencyError, ModelConcurrencyLimiter
-from app.main import create_app
+from tests.shared.api_fixtures import authenticated_test_app as create_app, owned_thread_stub, public_key_lifecycle
 from app.runtime import RuntimeResult
 
 
@@ -28,7 +28,7 @@ def test_saturated_chat_pool_queues_requests_but_health_remains_available(monkey
             if message == "first":
                 entered.set()
                 assert release.wait(5)
-        return RuntimeResult(status="READY", data=message)
+        return RuntimeResult(thread_id=kwargs["thread_id"], status="READY", data=message)
 
     async def await_queued_request():
         limiter = anyio.to_thread.current_default_thread_limiter()
@@ -87,9 +87,9 @@ def test_client_timeout_does_not_stop_running_thread_or_release_model_slot(monke
                 entered.set()
                 assert release.wait(3)
                 finished.set()
-                return RuntimeResult(status="READY", data="完成")
+                return RuntimeResult(thread_id=kwargs["thread_id"], status="READY", data="完成")
         except ModelConcurrencyError:
-            return RuntimeResult(status="REVIEW", messages=["服务繁忙"])
+            return RuntimeResult(thread_id=kwargs["thread_id"], status="REVIEW", messages=["服务繁忙"])
 
     monkeypatch.setattr(chat, "run_request", execute)
 
@@ -136,4 +136,4 @@ def test_chat_rejects_untrusted_contract_fields_before_runtime(monkeypatch, payl
 
 
 from tests.shared.redis_fixtures import redis_lifecycle, allow_global_limit
-pytestmark = pytest.mark.usefixtures("redis_lifecycle", "allow_global_limit")
+pytestmark = pytest.mark.usefixtures("redis_lifecycle", "allow_global_limit", "owned_thread_stub")

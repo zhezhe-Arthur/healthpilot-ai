@@ -1,59 +1,57 @@
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
 
 import logging
 
-from anyio import to_thread
-from anyio import CancelScope
-
 from contextlib import asynccontextmanager
 
-# 导入健康检查模块的路由
-from app.api.health import (
-    router as health_router,
-)
+from fastapi import FastAPI
 
-from app.api.chat import (
-    router as chat_router,
-)
-from app.config import settings
+from anyio import to_thread, CancelScope
 
 from redis.exceptions import RedisError
 
-from app.infrastructure.redis_client import ping_redis, close_redis
+from app.config import settings
 
-from app.infrastructure.rate_limiter import (
-    RateLimitExceededError,
-    RateLimiterUnavailableError,
+from app.api.health import router as health_router
+
+from app.api.chat import router as chat_router
+
+from app.api.exception_handlers import  register_exception_handlers
+from app.infrastructure.service_auth import  load_public_key
+
+from app.infrastructure.redis_client import (
+    ping_redis,
+    close_redis,
 )
 
-# 初始化日志对象
 logger = logging.getLogger(__name__)
 
-
-# FastAPI 应用生命周期
+# 1. FastAPI应用生命周期
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
-    FastAPI 应用生命周期管理。
+    FastAPI应用生命周期管理。
+
     启动阶段：
-        1. 设置 AnyIO 线程池容量。
-        2. 检查 Redis 服务连通性。
+        1. 设置AnyIO线程池容量。
+        2. 加载RSA公钥。
+        3. 检查Redis服务。
 
     关闭阶段：
-        1. 关闭 Redis 客户端。
-        2. 断开 Redis 连接池。
-        3. 恢复原有线程池容量。
+        1. 释放Redis连接资源。
+        2. 恢复线程池容量。
     """
 
-    # 1. 获取 AnyIO 线程池限制器
-    limiter = to_thread.current_default_thread_limiter()
+    # 获取AnyIO线程池限制器
+    limiter = (
+        to_thread.current_default_thread_limiter()
+    )
 
-    # 保存原始容量
+    # 保存原始线程池容量
     original_tokens = limiter.total_tokens
 
     try:
-        # 2. 设置线程池容量
+
+        # 设置线程池容量
         limiter.total_tokens = (
             settings.app_thread_pool_tokens
         )
@@ -64,115 +62,96 @@ async def lifespan(app: FastAPI):
             limiter.total_tokens,
         )
 
-        # 3. 检查 Redis 服务
+        # 加载并缓存RSA公钥
+        await to_thread.run_sync(
+            load_public_key
+        )
+
+        logger.info(
+            "服务JWT RSA公钥加载成功"
+        )
+
+        # 检查Redis服务
         try:
+
             available = await to_thread.run_sync(
                 ping_redis
             )
+
             if available:
+
                 logger.info("Redis 连接成功")
+
             else:
+
                 logger.warning(
                     "Redis 健康检查失败，应用继续启动"
                 )
+
         except RedisError as exc:
-            # 允许健康检查启动；Chat 请求的限流依赖仍严格返回503。
+
             logger.warning(
                 "Redis 不可用，应用继续启动：%s",
                 type(exc).__name__,
             )
+
         yield
 
     finally:
+
         try:
-            # 释放 Redis 连接资源
+
+            # 释放Redis连接资源
             with CancelScope(shield=True):
-                await to_thread.run_sync(close_redis)
+
+                await to_thread.run_sync(
+                    close_redis
+                )
 
             logger.info(
                 "Redis 连接资源已释放"
             )
 
         finally:
+
             # 恢复原始线程池容量
             limiter.total_tokens = original_tokens
+
             logger.info(
                 "AnyIO 线程池容量已恢复：%s",
                 original_tokens,
             )
 
+
+
+# 2. FastAPI应用工厂
 def create_app() -> FastAPI:
     """
-    应用工厂函数。
-
-    负责创建 FastAPI 应用、
-    注册路由及管理全局配置。
+    创建并配置FastAPI应用。
     """
 
-    # 创建 FastAPI 应用实例
+    # 创建应用实例
     application = FastAPI(
         title="HealthPilot project AI Agent",
         description="健康计划智能体服务",
         version="1.0.0",
-        # 注册应用生命周期管理函数
         lifespan=lifespan,
     )
 
-    # 请求限流异常处理
-    @application.exception_handler(RateLimitExceededError)
-    async def rate_limit_exception_handler(
-            request: Request,
-            exc: RateLimitExceededError,
-    ):
-        return JSONResponse(
-            status_code=429,
-            headers={
-                "Retry-After": str(
-                    exc.result.retry_after
-                ),
-            },
-            content={
-                "code": "RATE_LIMIT_EXCEEDED",
-                "message": "请求过于频繁，请稍后重试",
-                "scope": exc.scope,
-                "limit": exc.result.limit,
-                "remaining": exc.result.remaining,
-                "retry_after": exc.result.retry_after,
-            },
-        )
-
-    # Redis 限流服务不可用
-
-
-    @application.exception_handler(
-        RateLimiterUnavailableError
+    # 注册全局异常处理器
+    register_exception_handlers(
+        application
     )
-    async def rate_limiter_unavailable_handler(
-            request: Request,
-            exc: RateLimiterUnavailableError,
-    ):
-        return JSONResponse(
-            status_code=503,
-            content={
-                "code": "RATE_LIMITER_UNAVAILABLE",
-                "message": "服务暂时不可用，请稍后重试",
-            },
-        )
-
     # 注册健康检查接口
     application.include_router(
         health_router
     )
-
-    # 注册 Agent 对话接口
+    # 注册Agent对话接口
     application.include_router(
         chat_router
     )
-
-    # 返回创建完成的应用
     return application
 
 
-# 创建全局应用实例
-# 供 Uvicorn 启动服务时使用
+# 3. 创建全局应用实例
 app = create_app()

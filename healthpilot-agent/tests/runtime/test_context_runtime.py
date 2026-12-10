@@ -86,6 +86,34 @@ def safe_history(env, thread_id="context-main"):
     return context.messages
 
 
+@pytest.mark.parametrize("count", [10, 40, 100])
+@pytest.mark.parametrize("same_session", [True, False])
+def test_concurrent_safe_checkpoint_sessions_at_acceptance_load(env, count, same_session):
+    barrier = Barrier(count)
+    def call(index):
+        thread = "load-shared" if same_session else f"load-user-{index}"
+        barrier.wait(timeout=10)
+        return request(env, f"请解释虚构的睡眠建议编号{index}", thread_id=thread)
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        results = list(pool.map(call, range(count)))
+    assert all(result.status == "READY" for result in results)
+    if same_session:
+        # 最终物理状态必须覆盖每次成功执行；分类窗口仍只读最近六条。
+        pointer = env.registry.get("load-shared")
+        state = env.agent.get_state({"configurable": {
+            "thread_id": pointer.thread_id, "checkpoint_id": pointer.checkpoint_id,
+            "checkpoint_ns": pointer.checkpoint_ns,
+        }}).values
+        human = [m.content for m in state["messages"] if m.type == "human"]
+        assert len(human) == len(set(human)) == count
+        assert len(safe_history(env, "load-shared")) == 6
+    else:
+        for index in range(count):
+            history = safe_history(env, f"load-user-{index}")
+            assert len(history) == 2
+            assert history[0].content == f"请解释虚构的睡眠建议编号{index}"
+
+
 def test_new_session_never_reads_classification_history(env, monkeypatch):
     loader = Mock(side_effect=AssertionError("新会话不读取历史"))
     monkeypatch.setattr(runtime, "load_safe_conversation_context", loader)

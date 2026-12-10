@@ -6,3 +6,4 @@ langchain-openai
 pytest
 PyYAML
 redis==8.2.0
+PyJWT[crypto]==2.15.1

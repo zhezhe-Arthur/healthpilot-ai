@@ -1,6 +1,6 @@
 # HealthPilot AI 开发手册
 
-> 版本：v1.10 · 2026-12-09
+> 版本：v1.11 · 2026-12-10
 > 范围：第一章 Server（Java 服务）；第二章 Docker（WSL2、Docker Desktop、OpenSandbox）；第三章 HealthPilot-agent（Python AI 服务）
 > 本手册记录**项目开发架构、设计约束、实现状态及技术原理**。日常启动与故障处理见《HealthPilot AI 运行手册》。
 
@@ -22,9 +22,9 @@ Java Spring Boot 业务服务（healthpilot-server，:8080）
   ├─ 七天计划管理：DRAFT → CONFIRMED
   ├─ JPA / Flyway
   └─ MySQL 8
-       │ 后续由 Java 主动请求（尚未联调）
+       │ RS256 Service JWT；基础聊天HTTP已联调
        ▼
-Python FastAPI + DeepAgents（:8001，基础调用已完成）
+Python FastAPI + DeepAgents（当前:8000，基础聊天已联调）
   ├─ Health Agent + Weekly Plan Agent + Skills
   ├─ 只读健康数据工具与安全护栏
   └─ 按需调用 OpenSandbox（:8090，环境已部署）
@@ -51,7 +51,7 @@ Python FastAPI + DeepAgents（:8001，基础调用已完成）
 | 迁移 | Flyway |
 | 后端源码目录 | `D:\AI\healthpilot-ai\healthpilot-server` |
 | Java 服务端口 | `8080` |
-| Agent 技术选型 | Python + FastAPI + DeepAgents / LangGraph（双 Agent Runtime 与 Skills 加载已实现，Java 联调待完成） |
+| Agent 技术选型 | Python + FastAPI + DeepAgents / LangGraph（双 Agent Runtime、Skills及Java基础聊天联调已实现；计划保存联调待完成） |
 | 沙箱服务 | OpenSandbox Server，端口 `8090`（部署已验证） |
 
 业务服务的启动入口是 `HealthPilotServerApplication`。源码基础包为 `com.healthpilot.server`，七天计划功能位于 `com.healthpilot.server.healthplan`。
@@ -127,9 +127,9 @@ mvn package
 
 **交付规范：**代码仅保留必要、简洁的中文注释；原理和设计解释记录在手册或沟通中。每个功能完成后以核心自动化测试和一次有效 HTTP 验证作为完成条件，不无限追加无关测试。
 
-### 1.7 待开发：Java 与 Python Agent 的边界
+### 1.7 Java 与 Python Agent 的边界
 
-这部分是**既定下一阶段方案，不代表现在已完成**。
+基础聊天已完成RS256服务认证和真实HTTP联调（2026-12-10，见3.14节）；以下授权健康数据与计划保存仍为下一阶段业务方案，不能从聊天成功推断已完成。
 
 - Java 查询并整理授权用户的健康画像、目标、每周反馈，把必要数据传给 Agent 服务。
 - Python Runtime 分别调用 Health Agent 与 Weekly Plan Agent，按需读取六个 Skills；具体边界见第三章。
@@ -258,7 +258,7 @@ osb sandbox create
 - **Runtime**：安全历史惰性加载、组合上下文审查、L1/L2 路由、同会话串行执行及本次执行 Checkpoint 提交；同时负责计划请求校验、目标周核对、确定性业务规则及 Java DTO 转换。安全服务重试耗尽返回 REVIEW，不放行。
 - **Java**：负责用户授权、已确认画像和历史计划的可信来源、最终校验、保存 DRAFT 与用户确认。Python 不直接写业务数据库。
 
-两个入口都配置 Skills 与 SafetyMiddleware，禁用通用子 Agent；不是由一个 Agent 自动委派另一个。FastAPI 已提供 GET /health 与 POST /api/v1/agent/chat，Chat API 调用 run_request。非健康领域由受限的普通模型提供轻量问答，不使用健康历史、Skills、工具或 Checkpointer。Java 服务间调用与计划保存联调仍未完成，OpenSandbox 尚未接入这条链路。
+两个入口都配置 Skills 与 SafetyMiddleware，禁用通用子 Agent；不是由一个 Agent 自动委派另一个。FastAPI 已提供 GET /health 与 POST /api/v1/agent/chat，Chat API 调用 run_request。非健康领域由受限的普通模型提供轻量问答，不使用健康历史、Skills、工具或 Checkpointer。Java基础聊天服务间调用已联调，计划保存联调仍未完成，OpenSandbox 尚未接入这条链路。
 
 ### 3.2 当前模块
 
@@ -269,7 +269,9 @@ osb sandbox create
 | app/infrastructure/concurrency.py、chat_model.py | 本地/DeepSeek 两个进程内共享限制器、受限 LangChain 模型 |
 | app/services/out_of_scope.py | 非健康领域轻量问答；输出仍须经过安全审查 |
 | app/infrastructure/redis_client.py、cache.py、singleflight.py | 共享连接池、JSON/Cache Aside、进程内请求合并及失效回填保护；尚未接入健康业务数据源 |
-| app/infrastructure/rate_limiter.py | Redis Lua 滑动窗口；Chat API 全局限流，可信用户限流辅助入口尚未接入鉴权 |
+| app/infrastructure/rate_limiter.py | Redis Lua 滑动窗口；Chat API 按已验证sub执行用户级及全局限流 |
+| app/infrastructure/service_auth.py、replay_protection.py、thread_ownership.py | RS256验签、SET NX EX防重放、UUID4归属与进程状态寿命校验；先于Runtime执行 |
+| app/api/dependencies.py、exception_handlers.py | 认证/限流依赖链及401/403/429/503安全异常转换 |
 | app/runtime.py | run_request 统一路由、run_health_chat 与 run_weekly_plan；返回 READY / REVIEW / REJECT |
 | app/intent/rules.py、classifier.py、resolver.py、router.py | L1 明确规则、L2 小模型、结果协调与业务路由 |
 | app/agent/health_agent.py | 对话 Agent、Skills 后端及待确认记忆提取 |
@@ -290,7 +292,7 @@ osb sandbox create
 | tests/memory/test_execution_checkpoint.py | 本次执行事件和物理快照一致性、错误归属及未完成状态拒绝 |
 | tests/runtime/test_runtime_live.py | 使用虚构资料的真实双入口验收，默认不运行 |
 
-DeepSeek 配置读取 app/config.py，默认模型标识 deepseek-flash；此处仅记录项目配置，不将别名永久绑定厂商版本。requirements.txt 尚未锁版本。
+DeepSeek 配置读取 app/config.py，默认模型标识 deepseek-flash；此处仅记录项目配置，不将别名永久绑定厂商版本。requirements.txt仅部分依赖锁版本，完整环境仍需验证。
 
 ### 3.3 明确的计划请求与输出契约
 
@@ -546,9 +548,25 @@ Redis客户端使用进程共享BlockingConnectionPool，连接等待、建连�
 
 结论：满足当前单进程开发联调需求，不能直接作为生产验收。后续需可信鉴权、缓存失效协议、入口与源超时、监控、可复现依赖及实际环境容量验证。Redis故障切换、限流Key丢失/驱逐、两个用户/全局限流调用的非原子额度语义尚待处理；不因已使用Redis就开放多Worker。真实Java/健康数据、模型能力及生产网络负载未验证。未暂存或提交，保留既有文档改动、Maven产物和run.md忽略规则。
 
-### 3.14 历史资料记录
+### 3.14 Java–Python跨服务验收（2026-12-10）
 
-以下保留2026-11-26采集记录，其中“未接入”仅表示当时状态；当前实现以3.1～3.13节为准。资料来源核对不代表临床审核。
+以本地未提交代码为准。本轮没有提交或推送；助手未停止服务，用户后续手动重启Java/FastAPI后已补测。保留既有索引、RSA、真实.env及用户编译产物。完整审查、文件清单、风险和原始指标见[跨服务工程验收报告](reports/cross-service-acceptance-2026-12-10.md)。
+
+当前链路：Java用户JWT/数据库会话认证 → AgentController可信principal → AgentService → AgentClient逐次签发RS256 Service JWT（30秒） → Python固定RS256/Issuer/Audience/token_type/sub/iat/exp/jti验证（容差3秒） → Redis原子防重放 → 用户/全局限流各一次 → Redis会话归属 → Runtime。服务间DTO采用snake_case，对前端采用camelCase；两侧REVIEW/REJECT均不暴露业务data、记忆候选或调整依据。HTTP/1.1避免Uvicorn升级兼容问题。
+
+本轮修复：Redis归属加入进程状态epoch，重启后拒绝旧会话而不静默丢历史继续；Java验证新会话响应为UUID4；补齐PyJWT[crypto]依赖；合并重复Java测试YAML，强制测试库和临时密钥；旧API测试显式适配认证及归属边界。epoch不提供持久化，旧格式归属也拒绝，仍仅单Worker；生产归属记录暂无TTL回收。
+
+Python **976收集、949通过、0失败/错误/跳过、27项live排除，15.97秒**，其中37项真实Redis。Java在当前源码隔离副本使用healthpilot_test_db执行，**112通过、0失败/错误/跳过，17.363秒**。新增Python27项、Java11项；原手工禁用的JWT打印用例改为可运行独立密钥验证。普通Redis/非live模型HTTP保护保留。
+
+现有进程真实HTTP验证：专用测试账号登录、401认证拒绝、403未知/跨用户会话、GREETING、两轮HEALTH_CHAT、UUID4一致和中文UTF-8均完成；过期/错误声明/重复JWT拒绝通过。只执行少量模型请求。首轮记忆提取返回失败提示；没有捕获read_file工具事件，不能认定实际Skills读取及真实记忆能力已验收。用户手动重启后，已核对新PID及Java编译类指纹并补测新会话、401/403、过期/重放及合成旧epoch归属拒绝；未重复执行健康咨询和完整live套件。
+
+10/40/100并发使用真实RSA/Redis及Mock模型：相同JWT仅放行1次，同用户阈值3/全局阈值5计数准确；真实内存执行图同会话无丢失、跨会话隔离。缓存每组冷回源1次/热命中100%，池耗尽均按预期超时。指标为模拟基础设施性能，不是真实推理吞吐量。
+
+开发阶段有条件通过，可开始React登录、基础聊天及错误状态页面；尚不能承诺计划保存、持久化记忆或生产容量。剩余边界：用户额度先扣再查全局、403/422前可能已扣额，暂无请求幂等/总截止时间/取消事务；Redis驱逐和故障切换未验收；缓存非强一致，健康业务缓存源及计划保存联调待完成。不得自动重试可能已经执行的请求。
+
+### 3.15 历史资料记录
+
+以下保留2026-11-26采集记录，其中“未接入”仅表示当时状态；当前实现以3.1～3.14节为准。资料来源核对不代表临床审核。
 
 2026-11-26 本地检查确认六个 Skill 各已有 SKILL.md、safety.md 和两份基础参考文件，共 24 份用户已有文件。现有 health_agent.py 尚未配置 Skills 加载；文件存在不等于运行接入已完成。
 

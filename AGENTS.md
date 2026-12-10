@@ -28,3 +28,8 @@
 - 缓存通过进程内失效版本抑制旧读取回填，不保证跨进程强一致；在途读取/Follower仍可返回旧快照，删除失败可能陈旧到TTL到期。SingleFlight仅进程内，Follower超时不取消Leader。Redis命令不自动重试，避免EVAL响应丢失后重复扣额；请求幂等仍未实现。Lifespan关闭屏蔽AnyIO取消并恢复线程容量。
 - Redis验收新增59项，874项收集、847通过、0失败/错误/跳过、27项live排除、12.88秒；其中18项实际访问本机Redis7.4.12，redis-py8.2.0已写依赖。tests/infrastructure合并为concurrency、redis_client、lifespan、cache、singleflight、rate_limiter六文件；原815项有效测试全部保留。详见开发手册3.13节和docs/reports/redis-acceptance-2026-12-09.md。
 - 真实本机Redis测试标记redis并要求TEST_REDIS_URL，使用独立healthpilot:test:<uuid>前缀及TTL，仅清理本例Key，禁止清库；未配置时明确跳过。普通测试禁止真实Redis命令，所有非live测试仍禁止真实模型HTTP。10/40/100并发指标使用模拟数据源与Mock模型，不是真实推理吞吐量；未提交Git。Redis全局限流不改变进程内会话/模型容量边界，仍限单Worker。
+
+- 2026-12-10跨服务阶段：Java可信用户principal逐次签发RS256 Service JWT（30秒），Python固定验签/3秒容差→Redis SET NX EX防重放→可信sub用户限流及全局限流各一次→UUID4归属→Runtime。非READY两侧Adapter均隔离业务数据；Java HTTP/1.1，401/403/429/503转换见报告。
+- 本轮归属值绑定进程状态epoch，内存Checkpointer重启后旧会话及旧格式记录403，不能自动认领或静默当空历史续聊；仍单Worker，归属/内存状态回收和持久化待开发。两级限流非原子事务，无请求幂等/总截止时间/取消事务。
+- 2026-12-10完整回归Python976收集、949通过、0失败/错误/跳过、27项live排除、15.97秒（37项本机Redis）；Java测试源码隔离副本112通过、0失败/跳过、17.363秒。修复重复测试YAML，测试Initializer强制healthpilot_test_db、临时RSA及隔离Agent地址；不得使用业务库/开发私钥执行全量测试。
+- 现有服务真实HTTP完成登录、GREETING及两轮HEALTH_CHAT、UTF-8、UUID4、跨用户/未知会话、过期/重复JWT。用户手动重启Java/FastAPI后最小复测通过，助手未停止服务。首轮健康记忆提取失败，真实Skills读取未取证；不能将READY当作这两项已验收。详见docs/reports/cross-service-acceptance-2026-12-10.md及手册3.14节。本轮不暂存、不提交、不推送，原索引保留。

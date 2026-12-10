@@ -1,5 +1,15 @@
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\auth\AuthControllerTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\auth\LoginControllerTest.java
+D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\auth\LoginGuardTest.java
+D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\auth\SessionLifecycleTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\auth\UserSecurityTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\health\HealthControllerTest.java
+D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\healthgoal\HealthGoalControllerTest.java
+D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\healthplan\AgentPlanContractTest.java
+D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\healthplan\HealthPlanServiceTest.java
+D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\healthprofile\HealthDataRepositoryTest.java
+D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\healthprofile\HealthProfileControllerTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\user\UserRepositoryTest.java
+D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\weeklyassessment\WeeklyAssessmentDatabaseTest.java
+D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\weeklyassessment\WeeklyAssessmentDtoValidationTest.java
+D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\weeklyassessment\WeeklyAssessmentServiceIsolationTest.java

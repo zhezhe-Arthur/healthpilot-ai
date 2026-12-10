@@ -1,0 +1,54 @@
+{
+  "runtime_expected_calls": 0,
+  "identity": "synthetic service claim; unknown sessions only",
+  "cases": [
+    {
+      "name": "expired",
+      "expected": 401,
+      "actual": 401,
+      "code": "SERVICE_AUTH_FAILED"
+    },
+    {
+      "name": "wrong_issuer",
+      "expected": 401,
+      "actual": 401,
+      "code": "SERVICE_AUTH_FAILED"
+    },
+    {
+      "name": "wrong_audience",
+      "expected": 401,
+      "actual": 401,
+      "code": "SERVICE_AUTH_FAILED"
+    },
+    {
+      "name": "overlong_lifetime",
+      "expected": 401,
+      "actual": 401,
+      "code": "SERVICE_AUTH_FAILED"
+    },
+    {
+      "name": "valid_but_unknown_thread",
+      "expected": 403,
+      "actual": 403,
+      "code": "THREAD_ACCESS_DENIED"
+    },
+    {
+      "name": "repeated_jwt",
+      "expected": 401,
+      "actual": 401,
+      "code": "SERVICE_AUTH_FAILED"
+    },
+    {
+      "name": "legacy_owner",
+      "expected": 403,
+      "actual": 403,
+      "code": "THREAD_ACCESS_DENIED"
+    },
+    {
+      "name": "old_epoch_owner",
+      "expected": 403,
+      "actual": 403,
+      "code": "THREAD_ACCESS_DENIED"
+    }
+  ]
+}

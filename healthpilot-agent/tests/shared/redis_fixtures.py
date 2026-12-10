@@ -2,6 +2,7 @@
 from unittest.mock import Mock
 
 import pytest
+from tests.shared.api_fixtures import public_key_lifecycle
 
 
 @pytest.fixture
@@ -45,7 +46,7 @@ def redis_case(monkeypatch):
 
 
 @pytest.fixture
-def redis_lifecycle(monkeypatch):
+def redis_lifecycle(monkeypatch, public_key_lifecycle):
     from app import main
     ping, close = Mock(return_value=True), Mock()
     monkeypatch.setattr(main, "ping_redis", ping)
@@ -55,8 +56,9 @@ def redis_lifecycle(monkeypatch):
 
 @pytest.fixture
 def allow_global_limit(monkeypatch):
-    from app.api import chat
+    from app.infrastructure import rate_limiter
     from app.infrastructure.rate_limiter import RateLimitResult
     check = Mock(return_value=RateLimitResult(True, 60, 59, 0))
-    monkeypatch.setattr(chat, "check_global_rate_limit", check)
+    monkeypatch.setattr(rate_limiter, "check_global_rate_limit", check)
+    monkeypatch.setattr(rate_limiter, "check_chat_rate_limit", Mock(return_value=RateLimitResult(True, 10, 9, 0)))
     return check

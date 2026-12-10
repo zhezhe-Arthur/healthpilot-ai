@@ -18,6 +18,8 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
+import jwt
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from redis import BlockingConnectionPool, Redis
 from redis.backoff import NoBackoff
@@ -28,6 +30,7 @@ from app import main
 from app.api import chat
 from app.config import settings
 from app.infrastructure import cache, rate_limiter
+from app.infrastructure import service_auth, replay_protection, thread_ownership
 from app.infrastructure.singleflight import SingleFlight
 from app.runtime import RuntimeResult
 
@@ -100,7 +103,18 @@ def run_case(url, concurrency, phase):
 
     def runtime_mock(message, **kwargs):
         cache.get_or_load(key, loader, ttl=15)
-        return RuntimeResult(status="READY", data=model(message))
+        return RuntimeResult(status="READY", data=model(message), thread_id=kwargs["thread_id"])
+
+    test_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    class OwnerRedis:
+        def set(self, *args, **kwargs):
+            return client.set(*args, ex=30, **kwargs)
+        def get(self, key):
+            return client.get(key)
+    now = int(time.time())
+    tokens = [jwt.encode(dict(iss=settings.service_jwt_issuer, aud=[settings.service_jwt_audience],
+                sub="10086", token_type="service", iat=now, exp=now+30, jti=str(uuid4())),
+                test_key, algorithm="RS256") for _ in range(concurrency)]
 
     try:
         assert client.ping()
@@ -109,8 +123,13 @@ def run_case(url, concurrency, phase):
                 (cache, "get_redis_client", lambda: client),
                 (cache, "cache_singleflight", SingleFlight()),
                 (rate_limiter, "get_redis_client", lambda: client),
+                (replay_protection, "get_redis_client", lambda: client),
+                (thread_ownership, "get_redis_client", OwnerRedis),
+                (service_auth, "load_public_key", lambda: test_key.public_key()),
+                (main, "load_public_key", lambda: test_key.public_key()),
                 (settings, "cache_key_prefix", prefix),
                 (settings, "rate_limit_enabled", True),
+                (settings, "rate_limit_chat_max_requests", concurrency),
                 (settings, "rate_limit_global_max_requests", max(1, concurrency // 2)),
                 (settings, "rate_limit_global_window_seconds", 10),
                 (main, "ping_redis", client.ping),
@@ -128,7 +147,7 @@ def run_case(url, concurrency, phase):
             start = []
             barrier = Barrier(concurrency + 1, action=lambda: start.append(time.perf_counter()), timeout=10)
 
-            def worker(_):
+            def worker(index):
                 barrier.wait()
                 began = time.perf_counter()
                 status = "allowed"
@@ -136,7 +155,8 @@ def run_case(url, concurrency, phase):
                     if phase == "pool_timeout":
                         client.ping()
                     elif phase == "api_rate":
-                        response = api.post("/api/v1/agent/chat", json={"message": "虚构压力测试"})
+                        response = api.post("/api/v1/agent/chat", headers={"Authorization": "Bearer " + tokens[index]},
+                                            json={"message": "虚构压力测试"})
                         status = "rejected" if response.status_code == 429 else "allowed"
                         if response.status_code not in (200, 429):
                             status = "error"

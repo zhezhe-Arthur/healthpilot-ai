@@ -1,6 +1,6 @@
-﻿# HealthPilot Agent
+# HealthPilot Agent
 
-HealthPilot AI 的 Python 服务，使用 FastAPI、DeepAgents、LangChain / LangGraph 和 Pydantic。当前实现状态截至2026-12-09，完整架构与验收记录见 [开发手册](../docs/development.md)。本地运行步骤见 [运行手册](../docs/run.md)（按项目约定仅本地维护）。
+HealthPilot AI 的 Python 服务，使用 FastAPI、DeepAgents、LangChain / LangGraph 和 Pydantic。当前实现状态截至2026-12-10，完整架构与验收记录见 [开发手册](../docs/development.md)。本地运行步骤见 [运行手册](../docs/run.md)（按项目约定仅本地维护）。
 
 ## 已实现
 
@@ -11,7 +11,7 @@ HealthPilot AI 的 Python 服务，使用 FastAPI、DeepAgents、LangChain / Lan
 - Lifespan 配置同步工作线程容量。Qwen/Qwen3Guard 共享本地模型限制器；双 Agent、记忆提取与非健康问答共享 DeepSeek 限制器，同步、异步及流式模型入口均受保护。业务 API 仍使用同步 Runtime。
 - `GET /health`：无阻塞异步健康检查，不调用模型，不受聊天线程池饱和影响。
 - Redis共享连接池、JSON/Cache Aside、空值缓存、TTL抖动、SingleFlight和同进程旧回填保护。健康业务数据源尚未接入，缓存不保证严格强一致。
-- Chat API全局Redis滑动窗口限流：超额429带Retry-After，Redis异常503，均不执行Runtime。尚未接入可信身份，不接受客户端user_id作为正式个人限流依据。
+- Java RS256服务JWT验签、防重放、可信sub用户级/全局Redis限流及UUID4会话归属均先于Runtime。超额429、基础设施失败503、未知/跨用户/旧进程会话403；不接受客户端user_id。
 
 ## 启动与配置
 
@@ -21,18 +21,18 @@ HealthPilot AI 的 Python 服务，使用 FastAPI、DeepAgents、LangChain / Lan
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 # 在本地 .env 配置实际服务及密钥后启动，仅绑定本机
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8001
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 `.env.example` 包含 DEEPSEEK、GUARD、INTENT 和五项容量配置，真实 `.env` 不提交。线程池示例100（代码默认40），本地/DeepSeek模型默认容量1/10，模型排队默认10秒。参数更改后重启；排队超时不包含线程池、会话锁或模型执行时间，不是整请求上限。配置及边界详见两份手册。
 
-Redis配置也在模板中，默认本机6379、池容量20、池等待2秒、建连/读写3秒；默认Chat全局60请求/60秒。依赖包含本次实际验证的redis==8.2.0。Redis不可用时健康端点仍可用，但Chat限流返回503；不要把健康响应当作依赖全部就绪。
+Redis配置也在模板中，默认本机6379、池容量20、池等待2秒、建连/读写3秒；默认用户10请求/60秒、Chat全局60请求/60秒。依赖包含本次实际验证的redis==8.2.0。Redis不可用时健康端点仍可用，但Chat限流返回503；不要把健康响应当作依赖全部就绪。
 
 ## 尚待完成
 
-Java 负责用户授权、可信画像/计划来源、最终保存和用户确认，当前服务间联调尚未完成；Chat API 不接受可信计划请求，计划意图会返回 REVIEW。查询、画像更新、周复盘业务服务、RAG、长期记忆持久化均不能视为已完成。
+Java 负责用户授权、可信画像/计划来源、最终保存和用户确认，基础聊天服务间联调已完成，计划保存仍待接入；Chat API 不接受可信计划请求，计划意图会返回 REVIEW。查询、画像更新、周复盘业务服务、RAG、长期记忆持久化均不能视为已完成。
 
-当前无 API 用户/会话归属鉴权、入口有界队列、总请求截止时间、请求幂等、状态过期回收或数据库 Checkpointer。客户端超时不能保证停止同步工作线程。只支持单进程单 Worker；Redis限流不使内存会话、模型信号量或SingleFlight自动具备跨进程一致性。未引入消息队列或分布式部署。本项目提供非诊断的健康管理支持，工程测试不代表真实模型能力、医疗安全或生产容量验收。
+当前已接入API身份及归属；仍无入口有界队列、总请求截止时间、请求幂等、状态过期回收或数据库 Checkpointer。客户端超时不能保证停止同步工作线程。只支持单进程单 Worker；Redis限流不使内存会话、模型信号量或SingleFlight自动具备跨进程一致性。未引入消息队列或分布式部署。本项目提供非诊断的健康管理支持，工程测试不代表真实模型能力、医疗安全或生产容量验收。
 
 ## 测试
 
@@ -43,3 +43,5 @@ Java 负责用户授权、可信画像/计划来源、最终保存和用户确�
 ```
 
 2026-12-09 设置本机TEST_REDIS_URL后全量874项收集、847通过、0失败/跳过、27项live排除，12.88秒；包含18项真实Redis测试。未设置该变量时这18项跳过；无需Redis可选择 `-m "not live and not redis"`。测试禁止真实模型HTTP，真实模型用例默认不运行，需用户另行参与验证。完整 [Redis验收报告](../docs/reports/redis-acceptance-2026-12-09.md) 包含复现命令、文件清单及10/40/100并发指标。
+
+2026-12-10跨服务验收：Python976收集/949通过/27项live排除（37项真实Redis），Java112项通过。用户重启后最小HTTP复测通过；真实记忆提取首轮失败、Skills实际读取尚未取证，见[完整报告](../docs/reports/cross-service-acceptance-2026-12-10.md)。重启后旧会话失效，新建会话继续；依赖新增PyJWT[crypto]==2.15.1。

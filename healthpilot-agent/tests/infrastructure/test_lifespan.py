@@ -359,3 +359,6 @@ def test_thread_pool_restored(monkeypatch):
         assert limiter.total_tokens == original_tokens
 
     asyncio.run(verify())
+
+from tests.shared.api_fixtures import public_key_lifecycle
+pytestmark = pytest.mark.usefixtures("public_key_lifecycle")

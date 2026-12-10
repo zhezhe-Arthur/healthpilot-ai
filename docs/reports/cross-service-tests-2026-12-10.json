@@ -1,0 +1,206 @@
+{
+  "date": "2026-12-10",
+  "python": {
+    "collected": 976,
+    "passed": 949,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "deselected_live": 27,
+    "pytest_seconds": 15.97,
+    "real_redis_tests": 37,
+    "by_directory": {
+      "api": 69,
+      "guardrails": 88,
+      "infrastructure": 331,
+      "intent": 161,
+      "memory": 97,
+      "planning": 35,
+      "runtime": 146,
+      "services": 13,
+      "skills": 9
+    }
+  },
+  "java": {
+    "tests": 112,
+    "passed": 112,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "maven_seconds": 17.363,
+    "suites": [
+      {
+        "name": "com.healthpilot.server.agent.AgentClientTest",
+        "tests": "9",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0",
+        "time": "1.23"
+      },
+      {
+        "name": "com.healthpilot.server.agent.AgentControllerTest",
+        "tests": "7",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0",
+        "time": "0.789"
+      },
+      {
+        "name": "com.healthpilot.server.agent.AgentHttpBoundaryTest",
+        "tests": "11",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0",
+        "time": "2.509"
+      },
+      {
+        "name": "com.healthpilot.server.agent.AgentServiceTest",
+        "tests": "5",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0",
+        "time": "0.03"
+      },
+      {
+        "name": "com.healthpilot.server.auth.AuthControllerTest",
+        "tests": "3",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0",
+        "time": "4.56"
+      },
+      {
+        "name": "com.healthpilot.server.auth.LoginControllerTest",
+        "tests": "3",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0",
+        "time": "0.303"
+      },
+      {
+        "name": "com.healthpilot.server.auth.LoginGuardTest",
+        "tests": "6",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0",
+        "time": "1.425"
+      },
+      {
+        "name": "com.healthpilot.server.auth.ServiceJwtIssuerTest",
+        "tests": "9",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0",
+        "time": "0.504"
+      },
+      {
+        "name": "com.healthpilot.server.auth.SessionLifecycleTest",
+        "tests": "8",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0",
+        "time": "0.985"
+      },
+      {
+        "name": "com.healthpilot.server.auth.UserSecurityTest",
+        "tests": "7",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0",
+        "time": "0.273"
+      },
+      {
+        "name": "com.healthpilot.server.health.HealthControllerTest",
+        "tests": "1",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0",
+        "time": "0.016"
+      },
+      {
+        "name": "com.healthpilot.server.healthgoal.HealthGoalControllerTest",
+        "tests": "10",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0",
+        "time": "0.255"
+      },
+      {
+        "name": "com.healthpilot.server.healthplan.AgentPlanContractTest",
+        "tests": "1",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0",
+        "time": "0.02"
+      },
+      {
+        "name": "com.healthpilot.server.healthplan.HealthPlanServiceTest",
+        "tests": "4",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0",
+        "time": "0.729"
+      },
+      {
+        "name": "com.healthpilot.server.healthprofile.HealthDataRepositoryTest",
+        "tests": "5",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0",
+        "time": "0.747"
+      },
+      {
+        "name": "com.healthpilot.server.healthprofile.HealthProfileControllerTest",
+        "tests": "10",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0",
+        "time": "0.165"
+      },
+      {
+        "name": "com.healthpilot.server.user.UserRepositoryTest",
+        "tests": "1",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0",
+        "time": "0.039"
+      },
+      {
+        "name": "com.healthpilot.server.weeklyassessment.WeeklyAssessmentDatabaseTest",
+        "tests": "1",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0",
+        "time": "0.019"
+      },
+      {
+        "name": "com.healthpilot.server.weeklyassessment.WeeklyAssessmentDtoValidationTest",
+        "tests": "8",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0",
+        "time": "0.061"
+      },
+      {
+        "name": "com.healthpilot.server.weeklyassessment.WeeklyAssessmentServiceIsolationTest",
+        "tests": "3",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0",
+        "time": "0.326"
+      }
+    ]
+  },
+  "notes": [
+    "Python: non-live HTTP blocked; marked redis cases use isolated expiring test keys",
+    "Java tests: isolated source copy, healthpilot_test_db, ephemeral RSA; later user restarted services and minimal HTTP smoke passed"
+  ],
+  "after_user_restart": {
+    "java_pid": 4664,
+    "python_pid": 22432,
+    "agent_client_class_matches_test_copy": true,
+    "greeting_ready": true,
+    "auth_and_legacy_owner_http_checked": true,
+    "health_chat_repeated": false
+  }
+}

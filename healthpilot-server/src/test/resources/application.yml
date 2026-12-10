@@ -4,9 +4,9 @@ spring:
     name: healthpilot-server-test
 
   datasource:
-    url: ${DB_URL:jdbc:mysql://127.0.0.1:3306/healthpilot_db}
+    url: jdbc:mysql://127.0.0.1:3306/healthpilot_test_db
     username: ${DB_USERNAME:healthpilot_app}
-    password: ${DB_PASSWORD}
+    password: ${TEST_DB_PASSWORD:${DB_PASSWORD:}}
     driver-class-name: com.mysql.cj.jdbc.Driver
 
   jpa:
@@ -40,3 +40,18 @@ security:
     account-window-seconds: 900
     lock-seconds: 900
 
+service-jwt:
+  private-key-path: ${SERVICE_JWT_PRIVATE_KEY_PATH:D:/AI/healthpilot-secrets/java-service-private.pem}
+  issuer: healthpilot-java
+  audience: healthpilot-agent
+  expiration-seconds: 30
+
+# Python Agent 服务配置
+agent:
+  base-url: ${AGENT_BASE_URL:http://127.0.0.1:8000}
+
+  # 建立连接的超时时间
+  connect-timeout-seconds: 3
+
+  # 等待Agent响应的超时时间
+  read-timeout-seconds: 180

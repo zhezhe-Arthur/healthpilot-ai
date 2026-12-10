@@ -5,7 +5,7 @@ import pytest
 
 from fastapi.testclient import TestClient
 
-from app.main import create_app
+from tests.shared.api_fixtures import authenticated_test_app as create_app, owned_thread_stub, public_key_lifecycle
 
 from app.api import chat as chat_api
 
@@ -57,7 +57,7 @@ def test_chat_success(client, monkeypatch):
         return_value=RuntimeResult(
             status="READY",
             data="Redis是一种内存数据存储系统。",
-            thread_id="thread-A",
+            thread_id="11111111-1111-4111-8111-111111111111",
             route=route,
         )
     )
@@ -87,7 +87,7 @@ def test_chat_success(client, monkeypatch):
 
     assert payload["intent"] == "OUT_OF_SCOPE"
 
-    assert payload["thread_id"] == "thread-A"
+    assert payload["thread_id"] == "11111111-1111-4111-8111-111111111111"
 
     assert payload["data"] == (
         "Redis是一种内存数据存储系统。"
@@ -96,7 +96,7 @@ def test_chat_success(client, monkeypatch):
     # 验证 Runtime 的调用参数
     mock_runtime.assert_called_once_with(
         "Redis是什么？",
-        thread_id=None,
+        thread_id="11111111-1111-4111-8111-111111111111",
     )
 
     print("\nHTTP接口响应：", payload)
@@ -112,7 +112,7 @@ def test_existing_thread(client, monkeypatch):
         return_value=RuntimeResult(
             status="READY",
             data="模拟多轮对话回复",
-            thread_id="thread-A",
+            thread_id="11111111-1111-4111-8111-111111111111",
         )
     )
 
@@ -126,19 +126,19 @@ def test_existing_thread(client, monkeypatch):
         CHAT_URL,
         json={
             "message": "继续之前的咨询",
-            "thread_id": "thread-A",
+            "thread_id": "11111111-1111-4111-8111-111111111111",
         },
     )
 
     assert response.status_code == 200
 
     assert response.json()["thread_id"] == (
-        "thread-A"
+        "11111111-1111-4111-8111-111111111111"
     )
 
     mock_runtime.assert_called_once_with(
         "继续之前的咨询",
-        thread_id="thread-A",
+        thread_id="11111111-1111-4111-8111-111111111111",
     )
 
 
@@ -199,7 +199,7 @@ def test_review_response(client, monkeypatch):
         return_value=RuntimeResult(
             status="REVIEW",
             messages=["请补充必要信息"],
-            thread_id="thread-A",
+            thread_id="11111111-1111-4111-8111-111111111111",
         )
     )
 
@@ -239,6 +239,7 @@ def test_reject_response(client, monkeypatch):
 
     mock_runtime = Mock(
         return_value=RuntimeResult(
+                         thread_id="11111111-1111-4111-8111-111111111111",
             status="REJECT",
             messages=["当前请求无法处理"],
         )
@@ -322,6 +323,7 @@ def test_internal_route_not_exposed(
         "run_request",
         Mock(
             return_value=RuntimeResult(
+                             thread_id="11111111-1111-4111-8111-111111111111",
                 status="READY",
                 data="模拟健康咨询回复",
                 route=route,
@@ -367,6 +369,7 @@ def test_block_non_ready_data(
     # 模拟内部模块错误地携带了候选数据
     mock_runtime = Mock(
         return_value=RuntimeResult(
+                         thread_id="11111111-1111-4111-8111-111111111111",
             status=status,
             data="不应返回的内部数据",
             memory_candidates=[
@@ -426,4 +429,4 @@ def test_chat_openapi(client):
 
 
 from tests.shared.redis_fixtures import redis_lifecycle, allow_global_limit
-pytestmark = pytest.mark.usefixtures("redis_lifecycle", "allow_global_limit")
+pytestmark = pytest.mark.usefixtures("redis_lifecycle", "allow_global_limit", "owned_thread_stub")

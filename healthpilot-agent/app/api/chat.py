@@ -4,12 +4,20 @@ from fastapi import (
     Depends,
 )
 
-from app.infrastructure.rate_limiter import (
-    check_global_rate_limit,
-    RateLimitExceededError,
+from typing import Annotated
+
+from app.api.dependencies import (
+    require_chat_access,
 )
 
+from app.infrastructure.service_auth import (
+    AuthenticatedContext,
+)
+
+
 import logging
+
+from app.infrastructure.thread_ownership import resolve_owned_thread
 
 from app.schemas.chat import (
     ChatRequest,
@@ -37,20 +45,7 @@ router = APIRouter(
     tags=["Agent"],
 )
 
-# 全局请求限流依赖
-def require_global_rate_limit() -> None:
-    """
-    在执行 Agent 之前检查全局请求额度。
-    """
 
-    result = check_global_rate_limit()
-
-    if not result.allowed:
-
-        raise RateLimitExceededError(
-            scope="global",
-            result=result,
-        )
 
 
 # 3. RuntimeResult 转换为 ChatResponse
@@ -113,67 +108,48 @@ def to_chat_response(
 # 4. Agent 对话接口
 @router.post(
     "/chat",
-
-    # 声明接口响应结构
     response_model=ChatResponse,
-
-    # 执行接口之前进行全局限流检查
-    dependencies=[
-        Depends(require_global_rate_limit),
-    ],
 )
 
 def chat(
     request: ChatRequest,
+    context: Annotated[
+        AuthenticatedContext,
+        Depends(require_chat_access),
+    ],
 ) -> ChatResponse:
-    """
-    HealthPilot AI 统一对话接口。
-
-    支持：
-
-    1. 健康咨询。
-    2. 非健康领域轻量问答。
-    3. 多轮会话。
-    4. 意图识别。
-    5. 安全审查。
-    6. 健康记忆候选返回。
-
-    需要可信业务参数的计划类任务，
-    暂由 Runtime 返回 REVIEW。
-    """
-
+    # 1. 创建新会话或校验已有会话归属
+    #
+    # 注意：必须放在下面的try之外，
+    # 否则权限异常会被错误转换为500。
+    thread_id = resolve_owned_thread(
+        user_id=context.user_id,
+        thread_id=request.thread_id,
+    )
     try:
-
-        # 第一步：执行 Runtime
+        # 2. 执行Runtime
         result = run_request(
-
-            # 当前用户输入
             request.message,
-
-            # 会话标识
-            # None 表示由 Runtime 创建新会话
-            thread_id=request.thread_id,
+            # 只传入已经授权的会话ID
+            thread_id=thread_id,
         )
+        # 防止内部错误导致返回其他会话ID
+        if result.thread_id != thread_id:
 
-        # 第二步：转换响应结构
+            raise RuntimeError(
+                "Runtime返回了非预期会话ID"
+            )
+
+        # 3. 转换响应结构
         response = to_chat_response(
             result
         )
-
-        # 第三步：返回 HTTP 响应
         return response
-
     except Exception as exc:
-
-        # 只记录异常类型
-        # 不记录用户健康数据、模型密钥等信息
         logger.error(
             "Chat API 执行异常：%s",
             type(exc).__name__,
         )
-
-        # 返回统一的服务器错误
-        # 禁止向外部暴露 Python 异常详情
         raise HTTPException(
             status_code=500,
             detail="Agent 服务暂时无法处理请求。",

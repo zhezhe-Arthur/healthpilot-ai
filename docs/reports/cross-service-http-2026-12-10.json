@@ -1,0 +1,111 @@
+{
+  "environment": "existing local processes; no restart",
+  "cases": [
+    {
+      "name": "java_no_login",
+      "http_status": 401,
+      "expected": 401
+    },
+    {
+      "name": "python_no_jwt",
+      "http_status": 401,
+      "expected": 401
+    },
+    {
+      "name": "python_invalid_jwt",
+      "http_status": 401,
+      "expected": 401
+    },
+    {
+      "name": "register_a",
+      "http_status": 201,
+      "expected": 200
+    },
+    {
+      "name": "login_a",
+      "http_status": 200,
+      "expected": 200
+    },
+    {
+      "name": "register_b",
+      "http_status": 201,
+      "expected": 200
+    },
+    {
+      "name": "login_b",
+      "http_status": 200,
+      "expected": 200
+    },
+    {
+      "name": "unknown_thread",
+      "http_status": 403,
+      "elapsed_seconds": 0.022,
+      "status": null,
+      "intent": null,
+      "utf8_clean": true,
+      "thread_matches": false,
+      "data_present": false,
+      "memory_count": 0,
+      "messages": []
+    },
+    {
+      "name": "l1_greeting",
+      "http_status": 200,
+      "elapsed_seconds": 7.376,
+      "status": "READY",
+      "intent": "GREETING",
+      "utf8_clean": true,
+      "thread_matches": true,
+      "data_present": true,
+      "memory_count": 0,
+      "messages": []
+    },
+    {
+      "name": "other_user_thread",
+      "http_status": 403,
+      "elapsed_seconds": 0.023,
+      "status": null,
+      "intent": null,
+      "utf8_clean": true,
+      "thread_matches": false,
+      "data_present": false,
+      "memory_count": 0,
+      "messages": []
+    },
+    {
+      "name": "l2_health_chat",
+      "http_status": 200,
+      "elapsed_seconds": 20.426,
+      "status": "READY",
+      "intent": "HEALTH_CHAT",
+      "utf8_clean": true,
+      "thread_matches": true,
+      "data_present": true,
+      "memory_count": 0,
+      "messages": [
+        "本次健康记忆提取未成功"
+      ]
+    },
+    {
+      "name": "multi_turn_health_chat",
+      "http_status": 200,
+      "elapsed_seconds": 19.534,
+      "status": "READY",
+      "intent": "HEALTH_CHAT",
+      "utf8_clean": true,
+      "thread_matches": true,
+      "data_present": true,
+      "memory_count": 0,
+      "messages": []
+    },
+    {
+      "name": "logout_0",
+      "http_status": 200
+    },
+    {
+      "name": "logout_1",
+      "http_status": 200
+    }
+  ],
+  "uuid4_session": true
+}

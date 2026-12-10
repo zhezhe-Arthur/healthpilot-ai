@@ -34,6 +34,18 @@ D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\hea
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\healthgoal\repository\HealthGoalRepository.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\healthgoal\service\HealthGoalService.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\HealthPilotServerApplication.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\healthplan\controller\HealthPlanController.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\healthplan\dto\ConfirmHealthPlanRequest.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\healthplan\dto\HealthPlanItemInput.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\healthplan\dto\HealthPlanItemResponse.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\healthplan\dto\HealthPlanResponse.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\healthplan\dto\SaveHealthPlanDraftRequest.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\healthplan\entity\HealthPlanEntity.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\healthplan\entity\HealthPlanItemEntity.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\healthplan\exception\HealthPlanBusinessException.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\healthplan\repository\HealthPlanItemRepository.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\healthplan\repository\HealthPlanRepository.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\healthplan\service\HealthPlanService.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\healthprofile\controller\HealthProfileController.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\healthprofile\dto\CreateHealthProfileRequest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\healthprofile\dto\HealthProfileResponse.java
@@ -46,6 +58,7 @@ D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\use
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\user\dto\UserMeResponse.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\user\entity\UserEntity.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\user\repository\UserRepository.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\weeklyassessment\controller\WeeklyAssessmentController.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\weeklyassessment\dto\CreateWeeklyAssessmentRequest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\weeklyassessment\dto\HealthProfileSnapshotResponse.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\weeklyassessment\dto\UpdateWeeklyAssessmentRequest.java

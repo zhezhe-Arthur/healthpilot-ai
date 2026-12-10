@@ -154,6 +154,39 @@ class Settings(BaseSettings):
         le=86400,
     )
 
+    # Java Service JWT 认证配置
+    # RSA 公钥文件位置
+    service_jwt_public_key_path: str = Field(
+        default="D:/AI/healthpilot-secrets/java-service-public.pem",
+        min_length=1,
+    )
+
+    # JWT 签发方
+    service_jwt_issuer: str = Field(
+        default="healthpilot-java",
+        min_length=1,
+    )
+
+    # JWT 接收方
+    service_jwt_audience: str = Field(
+        default="healthpilot-agent",
+        min_length=1,
+    )
+
+    # JWT 最大有效期
+    service_jwt_max_ttl: int = Field(
+        default=30,
+        ge=1,
+        le=60,
+    )
+
+    # 允许的服务器时间偏差
+    service_jwt_leeway: int = Field(
+        default=3,
+        ge=0,
+        le=10,
+    )
+
 
 settings = Settings()
 
@@ -205,10 +238,7 @@ if GUARD_MAX_ATTEMPTS < 1:
 if GUARD_RETRY_DELAY < 0:
     raise ValueError("GUARD_RETRY_DELAY 不能小于 0")
 
-# ==========================================
 # 小型 LLM 意图识别配置
-# ==========================================
-
 # 推理服务地址，移除末尾的斜杠
 INTENT_BASE_URL = os.getenv(
     "INTENT_BASE_URL",
@@ -243,9 +273,7 @@ INTENT_RETRY_DELAY = float(
 )
 
 
-# ==========================================
 # 意图识别配置校验
-# ==========================================
 
 if not INTENT_BASE_URL.startswith(
     ("http://", "https://")

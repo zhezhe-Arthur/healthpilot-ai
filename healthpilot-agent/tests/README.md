@@ -1,11 +1,15 @@
 # Agent 测试目录
 
-按功能组织测试；2026-12-09合并基础设施模块，原有效测试和断言保留。
+按功能组织测试；2026-12-10新增认证/归属安全链，原有效测试和断言保留。
+
+最新验收：976项收集、949通过、0失败/错误/跳过、27项live排除，15.97秒；其中37项真实Redis。新增api/test_security_chain.py使用真RS256、Redis防重放/限流/归属，10/40/100并发；runtime保留真InMemorySaver验证同会话完整性及跨会话隔离。shared/api_fixtures只用于显式隔离的旧Adapter/容量测试，不可用于安全链测试。完整[跨服务验收](../../docs/reports/cross-service-acceptance-2026-12-10.md)另含Java112项和真实HTTP记录。
+
+手工verify_cross_service_http会创建专用测试账号；--models会调用真实模型，--greeting-only仅做最小问候联调。verify_service_jwt_http只读指定私钥，不打印JWT；--epoch-test仅生成随机UUID、带TTL的合成归属并清理自身Key。不得误当普通单元测试自动运行。
 
 | 目录 | 内容 |
 |---|---|
 | `api/` | Chat 请求/响应契约、Adapter、HTTP限流、线程饱和及客户端取消行为 |
-| `infrastructure/` | 六个测试文件：concurrency、redis_client、lifespan、cache、singleflight、rate_limiter；包含真实内存安全恢复与Redis集成 |
+| `infrastructure/` | 按模块分为concurrency、redis_client、lifespan、cache、singleflight、rate_limiter、service_auth、thread_ownership；包含真实内存安全恢复与Redis集成 |
 | `services/` | 非健康领域轻量问答输出与异常行为 |
 | `guardrails/` | 安全模型配置、响应解析、中间件、降级回复及真实安全模型用例 |
 | `intent/` | 意图规则、分类器模拟测试和真实小模型用例 |
@@ -75,7 +79,7 @@ try {
 python -m pytest tests/ -m "not live and not redis" -v --tb=short
 ```
 
-不设置TEST_REDIS_URL时18项Redis用例明确跳过。真实测试只允许本机地址，使用随机 `healthpilot:test:<uuid>` 前缀和TTL，只删除自己的Key，禁止FLUSHALL/FLUSHDB。`redis_network_boundary` 阻止普通测试意外扣减开发环境额度；API契约测试显式引用 `shared/redis_fixtures.py`，不全局跳过限流。`cache_fixtures.py` 提供线程安全字典替身。以下为历史结果。
+当前不设置TEST_REDIS_URL时37项Redis用例明确跳过。真实测试只允许本机地址，使用随机 `healthpilot:test:<uuid>` 前缀和TTL，只删除自己的Key，禁止FLUSHALL/FLUSHDB。`redis_network_boundary` 阻止普通测试意外扣减开发环境额度；API契约测试显式引用 `shared/redis_fixtures.py`，不全局跳过限流。`cache_fixtures.py` 提供线程安全字典替身。以下为历史结果。
 
 2026-12-08 最新完整工程验收：**698项收集、671通过、0失败、27项live排除，8.96秒**，新增65项。覆盖并发与重复释放、流式/异步/批调用、SDK重试、真实DeepAgents结构化计划、模型失败与安全状态恢复、Qwen/Guard竞争、线程池饱和及客户端超时。当前兼容性基于本机版本，详见开发手册3.12节；不是实际模型能力或生产吞吐量验证。
 

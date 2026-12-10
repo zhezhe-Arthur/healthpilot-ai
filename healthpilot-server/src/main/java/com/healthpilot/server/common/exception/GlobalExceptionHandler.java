@@ -24,8 +24,21 @@ import com.healthpilot.server.weeklyassessment.exception.WeeklyAssessmentBusines
 
 import com.healthpilot.server.healthplan.exception.HealthPlanBusinessException;
 
+import com.healthpilot.server.agent.exception.AgentClientException;
+
+import org.springframework.http.HttpHeaders;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+
+
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+    private static final Logger logger =
+            LoggerFactory.getLogger(
+                    GlobalExceptionHandler.class
+            );
 
     // 处理参数校验失败
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -205,6 +218,101 @@ public class GlobalExceptionHandler {
                         status.value(),
                         e.getMessage()
                 ));
+    }
+
+    /**
+     * 处理Python Agent远程调用异常。
+     */
+    @ExceptionHandler(AgentClientException.class)
+    public ResponseEntity<ApiResponse<Void>>
+    handleAgentClientException(
+            AgentClientException e
+    ) {
+
+        HttpStatus status;
+
+        String message;
+
+        switch (e.getCode()) {
+
+            // Python服务JWT认证失败
+            case "AGENT_AUTH_FAILED" -> {
+
+                status = HttpStatus.BAD_GATEWAY;
+
+                message = "AI服务认证异常，请稍后重试";
+            }
+
+            // 用户无权访问指定会话
+            case "AGENT_ACCESS_DENIED" -> {
+
+                status = HttpStatus.FORBIDDEN;
+
+                message = "会话不存在或无权访问";
+            }
+
+            // 请求超过限流额度
+            case "AGENT_RATE_LIMITED" -> {
+
+                status = HttpStatus.TOO_MANY_REQUESTS;
+
+                message = "请求过于频繁，请稍后重试";
+            }
+
+            // Agent服务或网络不可用
+            case "AGENT_UNAVAILABLE",
+                 "AGENT_NETWORK_ERROR" -> {
+
+                status = HttpStatus.SERVICE_UNAVAILABLE;
+
+                message = "AI服务暂时不可用，请稍后重试";
+            }
+
+            // 其他上游协议及响应异常
+            default -> {
+
+                status = HttpStatus.BAD_GATEWAY;
+
+                message = "AI服务响应异常，请稍后重试";
+            }
+        }
+
+        // 只记录内部错误编码与状态码
+        // 不记录JWT、用户消息及上游响应正文
+        if (status.is5xxServerError()) {
+
+            logger.warn(
+                    "Agent调用失败: code={}, upstreamStatus={}",
+                    e.getCode(),
+                    e.getUpstreamStatus()
+            );
+        }
+
+        // 构造统一响应
+        ResponseEntity.BodyBuilder builder =
+                ResponseEntity.status(status);
+
+        // 限流响应保留合法的Retry-After
+        if (status == HttpStatus.TOO_MANY_REQUESTS) {
+
+            String retryAfter = e.getRetryAfter();
+
+            if (retryAfter != null
+                    && retryAfter.matches("[0-9]{1,9}")) {
+
+                builder.header(
+                        HttpHeaders.RETRY_AFTER,
+                        retryAfter
+                );
+            }
+        }
+
+        return builder.body(
+                ApiResponse.error(
+                        status.value(),
+                        message
+                )
+        );
     }
 
 
