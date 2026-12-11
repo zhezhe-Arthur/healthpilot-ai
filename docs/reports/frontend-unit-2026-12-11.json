@@ -1,0 +1,273 @@
+{
+  "date": "2026-12-11",
+  "total": 58,
+  "passed": 58,
+  "failed": 0,
+  "skipped": 0,
+  "files": [
+    {
+      "file": "auth.test.tsx",
+      "status": "passed",
+      "tests": 8,
+      "durationMs": 991.02,
+      "cases": [
+        {
+          "name": "guards every protected route before making business requests",
+          "status": "passed"
+        },
+        {
+          "name": "login succeeds and enters the authenticated health overview",
+          "status": "passed"
+        },
+        {
+          "name": "incorrect credentials show an error and stay on login",
+          "status": "passed"
+        },
+        {
+          "name": "register submits the actual Java email/password contract and asks user to log in",
+          "status": "passed"
+        },
+        {
+          "name": "register enforces BCrypt UTF-8 byte limit before sending",
+          "status": "passed"
+        },
+        {
+          "name": "logout unmounts private pages and returns to login",
+          "status": "passed"
+        },
+        {
+          "name": "losing the session redirects immediately without retaining the private page",
+          "status": "passed"
+        },
+        {
+          "name": "leaving the login screen cancels an in-flight login and ignores its late response",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "file": "chat.test.tsx",
+      "status": "passed",
+      "tests": 20,
+      "durationMs": 431.85,
+      "cases": [
+        {
+          "name": "chat state and UI shows a genuine empty conversation and shortcuts populate the composer",
+          "status": "passed"
+        },
+        {
+          "name": "chat state and UI creates a new chat and continues with the exact returned threadId",
+          "status": "passed"
+        },
+        {
+          "name": "chat state and UI deduplicates concurrent send attempts and disables the send/new-session UI",
+          "status": "passed"
+        },
+        {
+          "name": "chat state and UI new session clears old messages and sends null on the next request",
+          "status": "passed"
+        },
+        {
+          "name": "chat state and UI REVIEW never exposes server business data or memory candidates",
+          "status": "passed"
+        },
+        {
+          "name": "chat state and UI REJECT never exposes server business data or memory candidates",
+          "status": "passed"
+        },
+        {
+          "name": "chat state and UI READY structured output is not automatically persisted or rendered as arbitrary HTML",
+          "status": "passed"
+        },
+        {
+          "name": "chat state and UI 429 displays Retry-After and prevents sends during the cooldown",
+          "status": "passed"
+        },
+        {
+          "name": "chat state and UI HTTP 403 stays a visible error without fabricating an assistant reply",
+          "status": "passed"
+        },
+        {
+          "name": "chat state and UI HTTP 502 stays a visible error without fabricating an assistant reply",
+          "status": "passed"
+        },
+        {
+          "name": "chat state and UI HTTP 503 stays a visible error without fabricating an assistant reply",
+          "status": "passed"
+        },
+        {
+          "name": "chat state and UI network timeout never silently resends",
+          "status": "passed"
+        },
+        {
+          "name": "chat state and UI late responses cannot enter a new chat after reset",
+          "status": "passed"
+        },
+        {
+          "name": "chat state and UI switching account clears every private conversation field",
+          "status": "passed"
+        },
+        {
+          "name": "chat state and UI does not send invalid text (0)",
+          "status": "passed"
+        },
+        {
+          "name": "chat state and UI does not send invalid text (1)",
+          "status": "passed"
+        },
+        {
+          "name": "chat state and UI does not send invalid text (2)",
+          "status": "passed"
+        },
+        {
+          "name": "chat state and UI does not submit on Shift+Enter or IME composition",
+          "status": "passed"
+        },
+        {
+          "name": "chat state and UI normal Enter sends and presents the reply",
+          "status": "passed"
+        },
+        {
+          "name": "chat state and UI renders Markdown without raw HTML, scripts, unsafe links or remote images",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "file": "client.test.ts",
+      "status": "passed",
+      "tests": 17,
+      "durationMs": 131.95,
+      "cases": [
+        {
+          "name": "HTTP authentication boundary uses only the Java API prefix and trusted bearer credential",
+          "status": "passed"
+        },
+        {
+          "name": "HTTP authentication boundary does not refresh rejected login credentials",
+          "status": "passed"
+        },
+        {
+          "name": "HTTP authentication boundary merges simultaneous 401 refreshes and rotates both tokens once",
+          "status": "passed"
+        },
+        {
+          "name": "HTTP authentication boundary late 401 for the old token uses the rotated access token without a second refresh",
+          "status": "passed"
+        },
+        {
+          "name": "HTTP authentication boundary failed refresh clears auth and private chat state",
+          "status": "passed"
+        },
+        {
+          "name": "HTTP authentication boundary retries authorization only once then clears session",
+          "status": "passed"
+        },
+        {
+          "name": "HTTP authentication boundary logout during token refresh cannot resurrect the old account",
+          "status": "passed"
+        },
+        {
+          "name": "HTTP authentication boundary switching accounts aborts in-flight requests and discards their late responses",
+          "status": "passed"
+        },
+        {
+          "name": "HTTP authentication boundary local logout clears immediately even if remote revocation fails; no refresh",
+          "status": "passed"
+        },
+        {
+          "name": "HTTP authentication boundary never writes tokens to localStorage or sessionStorage",
+          "status": "passed"
+        },
+        {
+          "name": "HTTP authentication boundary rejects nonzero business codes in HTTP 200",
+          "status": "passed"
+        },
+        {
+          "name": "HTTP authentication boundary does not automatically retry HTTP 403",
+          "status": "passed"
+        },
+        {
+          "name": "HTTP authentication boundary does not automatically retry HTTP 429",
+          "status": "passed"
+        },
+        {
+          "name": "HTTP authentication boundary does not automatically retry HTTP 502",
+          "status": "passed"
+        },
+        {
+          "name": "HTTP authentication boundary does not automatically retry HTTP 503",
+          "status": "passed"
+        },
+        {
+          "name": "HTTP authentication boundary makes a timeout explicit without implying the backend was cancelled",
+          "status": "passed"
+        },
+        {
+          "name": "HTTP authentication boundary handles Retry-After seconds and HTTP dates",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "file": "health.test.tsx",
+      "status": "passed",
+      "tests": 13,
+      "durationMs": 1028.43,
+      "cases": [
+        {
+          "name": "a missing profile presents the creation form, not a server error",
+          "status": "passed"
+        },
+        {
+          "name": "editing a profile sends its version and explicit clearFields",
+          "status": "passed"
+        },
+        {
+          "name": "profile version conflicts are visible and preserve the edit until explicit reload",
+          "status": "passed"
+        },
+        {
+          "name": "goal page distinguishes true empty result from load failure",
+          "status": "passed"
+        },
+        {
+          "name": "goal load errors do not fabricate an empty successful list",
+          "status": "passed"
+        },
+        {
+          "name": "completed goals cannot be edited in the UI",
+          "status": "passed"
+        },
+        {
+          "name": "plan detail renders scheduled weekdays and confirms with the exact version",
+          "status": "passed"
+        },
+        {
+          "name": "confirmed plans have no confirmation or overwrite action",
+          "status": "passed"
+        },
+        {
+          "name": "weekly feedback creation requires actual selections instead of invented feedback defaults",
+          "status": "passed"
+        },
+        {
+          "name": "assessment updates retain separate feedback and snapshot versions",
+          "status": "passed"
+        },
+        {
+          "name": "resource changes hide the old data immediately and ignore its late response",
+          "status": "passed"
+        },
+        {
+          "name": "resource reload hides stale data and shows new failures",
+          "status": "passed"
+        },
+        {
+          "name": "week dates use local calendar dates without UTC day shifts",
+          "status": "passed"
+        }
+      ]
+    }
+  ]
+}

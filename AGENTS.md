@@ -33,3 +33,9 @@
 - 本轮归属值绑定进程状态epoch，内存Checkpointer重启后旧会话及旧格式记录403，不能自动认领或静默当空历史续聊；仍单Worker，归属/内存状态回收和持久化待开发。两级限流非原子事务，无请求幂等/总截止时间/取消事务。
 - 2026-12-10完整回归Python976收集、949通过、0失败/错误/跳过、27项live排除、15.97秒（37项本机Redis）；Java测试源码隔离副本112通过、0失败/跳过、17.363秒。修复重复测试YAML，测试Initializer强制healthpilot_test_db、临时RSA及隔离Agent地址；不得使用业务库/开发私钥执行全量测试。
 - 现有服务真实HTTP完成登录、GREETING及两轮HEALTH_CHAT、UTF-8、UUID4、跨用户/未知会话、过期/重复JWT。用户手动重启Java/FastAPI后最小复测通过，助手未停止服务。首轮健康记忆提取失败，真实Skills读取未取证；不能将READY当作这两项已验收。详见docs/reports/cross-service-acceptance-2026-12-10.md及手册3.14节。本轮不暂存、不提交、不推送，原索引保留。
+
+- 2026-12-11 前端基础已实现于 healthpilot-web：React/TypeScript strict/Vite/Ant Design/Router/Zustand/Axios；浏览器仅调用 Java。Token 与聊天仅内存，并发 401 合并刷新，generation 隔离退出/换账号及迟到响应，非 READY 不展示业务数据。没有每日打卡、SSE、Agent Tools/HITL、长期记忆或持久化会话列表；已有计划确认仅为 Java 业务接口。
+- 前端本轮 58 项离线测试全通过，Lint/TypeScript/Build/Prettier 通过；真实代理健康业务初轮 19 通过、聊天失败为 503，用户启动完整依赖后补测 8/8，通过问候和两轮 HEALTH_CHAT，threadId 一致。未验证实际 Skills 读取、语义记忆质量或浏览器视觉/移动端，未重跑后端全量回归。详见 docs/reports/frontend-foundation-2026-12-11.md 与两份手册第四章；不自动提交。用户产生的当前前端提交为 56e1b0f，本次补充文档尚在工作区。
+- 2026-12-11 后续业务验收：草稿条目替换以已有父行锁和强制版本递增保护，确认共用父锁；响应使用数据库确认时间；同周评估仅精确转换两个并发唯一约束为409。周评估前端取消浏览器时区max，Java完成周校验不变。最终Java120、前端63、Python912通过（976收集、27live+37redis排除），用户最后重启Java后30组HTTP通过。
+- 真实聊天本轮最多8条且已用满：4 READY、4 REVIEW，契约均通过；纠正当轮UNKNOWN、新会话回忆QUERY_PROFILE、首轮记忆提取失败仍待定位，不能称全部模型业务完成。页面由用户人工验收，详见docs/testing/业务手动测试手册-2026-12-11.md及docs/reports/business-acceptance-2026-12-11.md。未提交/推送；保留运行进程和用户编译产物改动。
+- 2026-12-11 验收后用户另行授权提交，并要求将顺序手动流程交付到 D:\AI\healthpilot-ai-study。维护源为 docs/testing/手动测试流程-2026-12-11.md，导出文件名为 HealthPilot AI 手动业务测试流程.md；保留50项边界清单、真实AI未解决项和run.md本地忽略规则。提交不包含生成的.class，不自动推送。

@@ -1,0 +1,209 @@
+{
+  "startedAt": "2026-12-11T07:33:04.806Z",
+  "base": "http://127.0.0.1:5173/api/v1",
+  "syntheticOnly": true,
+  "modelRequests": 0,
+  "cases": [
+    {
+      "id": "AUTH-02",
+      "name": "protected request, duplicate registration, wrong password",
+      "passed": true,
+      "durationMs": 102
+    },
+    {
+      "id": "AUTH-03",
+      "name": "invalid email, blank/short password, UTF-8 password limit",
+      "passed": true,
+      "durationMs": 19
+    },
+    {
+      "id": "WEEK-01",
+      "name": "missing profile rejects assessment without creating partial rows",
+      "passed": false,
+      "errorType": "AssertionError",
+      "message": "Assertion or request failed; response omitted",
+      "durationMs": 40
+    },
+    {
+      "id": "PRO-01",
+      "name": "Chinese profile and enum/decimal/timezone round trip",
+      "passed": true,
+      "durationMs": 8
+    },
+    {
+      "id": "PRO-04",
+      "name": "concurrent profile creation creates exactly one",
+      "passed": true,
+      "durationMs": 28
+    },
+    {
+      "id": "PRO-02",
+      "name": "partial update preserves omitted fields and increments version",
+      "passed": true,
+      "durationMs": 33
+    },
+    {
+      "id": "PRO-03",
+      "name": "null preserves fields; explicit clear; invalid clear never changes state",
+      "passed": true,
+      "durationMs": 68
+    },
+    {
+      "id": "PRO-05",
+      "name": "same-version concurrent profile writes have one winner",
+      "passed": true,
+      "durationMs": 20
+    },
+    {
+      "id": "PRO-06",
+      "name": "invalid year/height/precision/enum/timezone/notes leave profile intact",
+      "passed": true,
+      "durationMs": 114
+    },
+    {
+      "id": "GOAL-01",
+      "name": "create/edit/list goal round trip",
+      "passed": true,
+      "durationMs": 39
+    },
+    {
+      "id": "GOAL-02",
+      "name": "zero target preserved; unpaired, negative, overprecision targets rejected",
+      "passed": true,
+      "durationMs": 27
+    },
+    {
+      "id": "GOAL-03",
+      "name": "ACTIVE -> PAUSED -> ACTIVE",
+      "passed": true,
+      "durationMs": 30
+    },
+    {
+      "id": "GOAL-05",
+      "name": "clear target pair, description, date; reject stale and blank/unknown updates",
+      "passed": true,
+      "durationMs": 31
+    },
+    {
+      "id": "GOAL-06",
+      "name": "concurrent edit/end rejects stale write; final state matches winner",
+      "passed": true,
+      "durationMs": 17
+    },
+    {
+      "id": "GOAL-04",
+      "name": "ended goal cannot be edited or restored",
+      "passed": true,
+      "durationMs": 31
+    },
+    {
+      "id": "PLAN-01",
+      "name": "plan read sorts items and preserves weekdays/category",
+      "passed": true,
+      "durationMs": 10
+    },
+    {
+      "id": "PLAN-06",
+      "name": "invalid drafts do not replace existing content",
+      "passed": true,
+      "durationMs": 73
+    },
+    {
+      "id": "PLAN-02",
+      "name": "draft replacement removes old items",
+      "passed": true,
+      "durationMs": 23
+    },
+    {
+      "id": "PLAN-03/04",
+      "name": "exact confirmation persists; repeated/stale confirmation and overwrite denied",
+      "passed": false,
+      "errorType": "AssertionError",
+      "message": "Assertion or request failed; response omitted",
+      "durationMs": 17
+    },
+    {
+      "id": "PLAN-05",
+      "name": "item-only replacement advances version; old confirmation must fail",
+      "passed": false,
+      "errorType": "AssertionError",
+      "message": "Assertion or request failed; response omitted",
+      "durationMs": 36
+    },
+    {
+      "id": "WEEK-02",
+      "name": "zero metrics, explicit clearing and feedback persisted",
+      "passed": true,
+      "durationMs": 23
+    },
+    {
+      "id": "WEEK-03",
+      "name": "current/future/non-Monday assessments rejected",
+      "passed": true,
+      "durationMs": 18
+    },
+    {
+      "id": "WEEK-04",
+      "name": "concurrent duplicate week creates one feedback/snapshot pair",
+      "passed": false,
+      "errorType": "AssertionError",
+      "message": "Assertion or request failed; response omitted",
+      "durationMs": 27
+    },
+    {
+      "id": "WEEK-05",
+      "name": "feedback-only and metrics-only versions update independently",
+      "passed": true,
+      "durationMs": 19
+    },
+    {
+      "id": "WEEK-06",
+      "name": "one stale version rejects entire mixed transaction",
+      "passed": true,
+      "durationMs": 25
+    },
+    {
+      "id": "WEEK-07",
+      "name": "historical profile snapshot immutable; next week uses changed profile",
+      "passed": true,
+      "durationMs": 26
+    },
+    {
+      "id": "WEEK-08",
+      "name": "date ranges: endpoints, empty, reversed, 366/367 day difference",
+      "passed": true,
+      "durationMs": 34
+    },
+    {
+      "id": "ISO-01",
+      "name": "other account cannot mutate goal/confirm plan; own list/profile isolated",
+      "passed": false,
+      "errorType": "AssertionError",
+      "message": "Assertion or request failed; response omitted",
+      "durationMs": 48
+    },
+    {
+      "id": "ISO-02",
+      "name": "same-week records belong to principal; injected userId ignored",
+      "passed": true,
+      "durationMs": 32
+    },
+    {
+      "id": "AUTH-01/08",
+      "name": "logout denies old access; re-login preserves profile; refresh rotates credentials",
+      "passed": true,
+      "durationMs": 134
+    }
+  ],
+  "planVersionEvidence": {
+    "originalVersion": 0,
+    "replacedVersion": 0,
+    "staleConfirmHttp": 200,
+    "persistedStatus": "CONFIRMED",
+    "persistedQuantity": 20
+  },
+  "logoutFailure": true,
+  "finishedAt": "2026-12-11T07:33:06.340Z",
+  "passed": 25,
+  "failed": 5
+}

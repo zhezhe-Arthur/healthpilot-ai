@@ -31,6 +31,39 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class WeeklyAssessmentServiceIsolationTest {
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "health_weekly_feedbacks.uk_weekly_feedback_user_week",
+            "uk_health_snapshot_user_week"
+    })
+    void mapsOnlyKnownConcurrentDuplicateConstraints(String constraint) {
+        when(profileRepository.findByUserId(USER_A)).thenReturn(Optional.of(
+                new com.healthpilot.server.healthprofile.entity.HealthProfileEntity(USER_A, "Asia/Shanghai")));
+        var failure = new org.springframework.dao.DataIntegrityViolationException("synthetic",
+                new org.hibernate.exception.ConstraintViolationException("synthetic", new java.sql.SQLException(), constraint));
+        when(feedbackRepository.saveAndFlush(any())).thenThrow(failure);
+        var input = new com.healthpilot.server.weeklyassessment.dto.CreateWeeklyAssessmentRequest(
+                WEEK, new com.healthpilot.server.weeklyassessment.dto.WeeklyFeedbackInput("most", "same", "normal", null), null);
+        var exception = assertThrows(WeeklyAssessmentBusinessException.class, () -> service.create(USER_A, input));
+        assertEquals(WeeklyAssessmentBusinessException.Reason.ALREADY_EXISTS, exception.getReason());
+        verify(snapshotRepository, never()).saveAndFlush(any());
+        verifyNoInteractions(entityManager);
+    }
+
+    @Test
+    void unexpectedIntegrityFailureIsNotReportedAsDuplicateWeek() {
+        when(profileRepository.findByUserId(USER_A)).thenReturn(Optional.of(
+                new com.healthpilot.server.healthprofile.entity.HealthProfileEntity(USER_A, "Asia/Shanghai")));
+        var failure = new org.springframework.dao.DataIntegrityViolationException("synthetic",
+                new org.hibernate.exception.ConstraintViolationException("synthetic", new java.sql.SQLException(), "fk_weekly_feedback_user"));
+        when(feedbackRepository.saveAndFlush(any())).thenThrow(failure);
+        var input = new com.healthpilot.server.weeklyassessment.dto.CreateWeeklyAssessmentRequest(
+                WEEK, new com.healthpilot.server.weeklyassessment.dto.WeeklyFeedbackInput("most", "same", "normal", null), null);
+        assertSame(failure, assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                () -> service.create(USER_A, input)));
+        verify(entityManager, never()).refresh(any());
+    }
+
     private static final Long USER_A = 1001L;
     private static final Long USER_B = 1002L;
 

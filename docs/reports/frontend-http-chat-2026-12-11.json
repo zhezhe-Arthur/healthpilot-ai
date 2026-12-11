@@ -1,0 +1,71 @@
+{
+  "date": "2026-12-11T07:07:53.505Z",
+  "base": "http://127.0.0.1:5173/api/v1",
+  "syntheticDataOnly": true,
+  "modelsRequested": true,
+  "results": [
+    {
+      "name": "Vite proxy to Java health",
+      "passed": true,
+      "durationMs": 81,
+      "http": 200
+    },
+    {
+      "name": "Unauthenticated profile rejected",
+      "passed": true,
+      "durationMs": 5,
+      "http": 401
+    },
+    {
+      "name": "Synthetic account registration",
+      "passed": true,
+      "durationMs": 407,
+      "http": 201
+    },
+    {
+      "name": "Login contract",
+      "passed": true,
+      "durationMs": 171,
+      "http": 200
+    },
+    {
+      "name": "Greeting",
+      "passed": true,
+      "durationMs": 8485,
+      "http": 200,
+      "businessStatus": "READY",
+      "intent": "GREETING",
+      "sameThread": true,
+      "ready": true
+    },
+    {
+      "name": "Health consultation",
+      "passed": true,
+      "durationMs": 17187,
+      "http": 200,
+      "businessStatus": "READY",
+      "intent": "HEALTH_CHAT",
+      "sameThread": true,
+      "ready": true
+    },
+    {
+      "name": "Follow-up with same conversation",
+      "passed": true,
+      "durationMs": 12690,
+      "http": 200,
+      "businessStatus": "READY",
+      "intent": "HEALTH_CHAT",
+      "sameThread": true,
+      "ready": true
+    },
+    {
+      "name": "Logout revokes test session",
+      "passed": true,
+      "durationMs": 19,
+      "http": 200,
+      "postLogoutHttp": 401
+    }
+  ],
+  "passed": 8,
+  "failed": 0
+}

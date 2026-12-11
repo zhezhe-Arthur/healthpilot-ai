@@ -7,6 +7,7 @@ import {
   waitFor,
 } from '@testing-library/react';
 import { App } from 'antd';
+import { AxiosError } from 'axios';
 import { expect, it, vi } from 'vitest';
 import { healthApi } from '../api/services';
 import { transport } from '../api/client';
@@ -272,4 +273,150 @@ it('week dates use local calendar dates without UTC day shifts', () => {
   expect(isMonday('2026-12-07')).toBe(true);
   expect(isMonday('2026-12-08')).toBe(false);
   expect(isMonday('not-a-date')).toBe(false);
+});
+
+it('assessment week is not blocked by a browser-timezone maximum', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  // Sunday in UTC, Monday in Asia/Shanghai: the profile week may already have ended.
+  vi.setSystemTime(new Date('2026-12-13T18:00:00Z'));
+  login();
+  transport.defaults.adapter = async (config) => reply(config, []);
+  render(
+    <App>
+      <AssessmentsPage />
+    </App>,
+  );
+  await screen.findByText('所选日期内还没有评估');
+  fireEvent.click(screen.getByRole('button', { name: '填写每周评估' }));
+  const input = screen.getByLabelText('评估周的周一');
+  fireEvent.change(input, { target: { value: '2026-12-07' } });
+  expect(input).toHaveValue('2026-12-07');
+  expect(input).not.toHaveAttribute('max');
+  expect(
+    screen.getByText(/具体以健康画像时区和服务器校验为准/),
+  ).toBeInTheDocument();
+});
+
+it('editing a zero-valued goal preserves zero and its unit', async () => {
+  login();
+  let body: Record<string, unknown> | undefined;
+  const goal = {
+    id: 1,
+    category: 'BODY',
+    title: '零值目标',
+    version: 2,
+    status: 'ACTIVE',
+    targetValue: 0,
+    targetUnit: '次',
+  };
+  transport.defaults.adapter = async (config) => {
+    if (config.method === 'patch') {
+      body = JSON.parse(config.data as string);
+      return reply(config, goal);
+    }
+    return reply(config, [goal]);
+  };
+  render(
+    <App>
+      <GoalsPage />
+    </App>,
+  );
+  await screen.findByText('零值目标');
+  fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+  expect(
+    screen.getByRole('spinbutton', { name: '目标数值（可选）' }),
+  ).toHaveValue('0.00');
+  fireEvent.click(screen.getByRole('button', { name: '保存目标' }));
+  await waitFor(() =>
+    expect(body).toMatchObject({
+      version: 2,
+      targetValue: 0,
+      targetUnit: '次',
+    }),
+  );
+  expect(body?.clearFields).not.toContain('target');
+});
+
+it('unpaired target value cannot submit a goal', async () => {
+  login();
+  const writes = vi.fn();
+  transport.defaults.adapter = async (config) => {
+    if (config.method !== 'get') writes();
+    return reply(config, []);
+  };
+  render(
+    <App>
+      <GoalsPage />
+    </App>,
+  );
+  await screen.findByText('还没有健康目标');
+  fireEvent.click(screen.getByRole('button', { name: /新建目标/ }));
+  fireEvent.change(screen.getByLabelText('目标名称'), {
+    target: { value: '虚构目标' },
+  });
+  fireEvent.change(
+    screen.getByRole('spinbutton', { name: '目标数值（可选）' }),
+    { target: { value: '0' } },
+  );
+  fireEvent.click(screen.getByRole('button', { name: '保存目标' }));
+  await screen.findByText('数值和单位需同时填写或清空');
+  expect(writes).not.toHaveBeenCalled();
+});
+
+it('a lost profile write response is not replayed; explicit reload observes committed data', async () => {
+  login();
+  let stored = profile;
+  const writes = vi.fn();
+  transport.defaults.adapter = async (config) => {
+    if (config.method === 'patch') {
+      writes();
+      stored = { ...profile, version: 8, healthNotes: '已保存但响应丢失' };
+      throw new AxiosError('simulated lost response', 'ECONNABORTED', config);
+    }
+    return reply(config, stored);
+  };
+  render(
+    <App>
+      <ProfilePage />
+    </App>,
+  );
+  fireEvent.change(await screen.findByLabelText(/健康备注/), {
+    target: { value: '已保存但响应丢失' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: '保存健康画像' }));
+  await screen.findByText(/服务端可能仍在处理/);
+  expect(writes).toHaveBeenCalledTimes(1);
+  // Separate read, never resubmit the uncertain write.
+  expect(await healthApi.profile()).toMatchObject({
+    version: 8,
+    healthNotes: '已保存但响应丢失',
+  });
+  expect(writes).toHaveBeenCalledTimes(1);
+});
+
+it('health data containing HTML is rendered as text without active markup', async () => {
+  login();
+  const payload =
+    '<img src="https://invalid.example/pixel" onerror="alert(1)">';
+  transport.defaults.adapter = async (config) =>
+    reply(config, [
+      {
+        id: 1,
+        category: 'BODY',
+        title: payload,
+        description: '<script>alert(1)</script>',
+        status: 'ACTIVE',
+        version: 0,
+      },
+    ]);
+  const { container } = render(
+    <App>
+      <GoalsPage />
+    </App>,
+  );
+  await screen.findByText(payload);
+  expect(container.querySelector('script')).toBeNull();
+  expect(
+    container.querySelector('img[src="https://invalid.example/pixel"]'),
+  ).toBeNull();
 });

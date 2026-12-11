@@ -1,0 +1,131 @@
+{
+  "date": "2026-12-11T04:30:10.224Z",
+  "base": "http://127.0.0.1:5173/api/v1",
+  "syntheticDataOnly": true,
+  "modelsRequested": true,
+  "results": [
+    {
+      "name": "Vite proxy to Java health",
+      "passed": true,
+      "durationMs": 9,
+      "http": 200
+    },
+    {
+      "name": "Unauthenticated profile rejected",
+      "passed": true,
+      "durationMs": 4,
+      "http": 401
+    },
+    {
+      "name": "Synthetic account registration",
+      "passed": true,
+      "durationMs": 445,
+      "http": 201
+    },
+    {
+      "name": "Login contract",
+      "passed": true,
+      "durationMs": 189,
+      "http": 200
+    },
+    {
+      "name": "New account has no profile",
+      "passed": true,
+      "durationMs": 47,
+      "http": 404
+    },
+    {
+      "name": "Create synthetic profile with Chinese UTF-8",
+      "passed": true,
+      "durationMs": 38,
+      "http": 201
+    },
+    {
+      "name": "Profile versioned PATCH and clearFields",
+      "passed": true,
+      "durationMs": 34,
+      "http": 200
+    },
+    {
+      "name": "Stale profile version rejected",
+      "passed": true,
+      "durationMs": 8,
+      "http": 409
+    },
+    {
+      "name": "New account goals are empty",
+      "passed": true,
+      "durationMs": 18,
+      "http": 200
+    },
+    {
+      "name": "Create synthetic health goal",
+      "passed": true,
+      "durationMs": 20,
+      "http": 201
+    },
+    {
+      "name": "Versioned goal status update",
+      "passed": true,
+      "durationMs": 25,
+      "http": 200
+    },
+    {
+      "name": "Prepare synthetic draft through existing Java API",
+      "passed": true,
+      "durationMs": 43,
+      "http": 200,
+      "fixtureSetupOnly": true
+    },
+    {
+      "name": "Plan list contract",
+      "passed": true,
+      "durationMs": 12,
+      "http": 200
+    },
+    {
+      "name": "Confirm plan with exact version",
+      "passed": true,
+      "durationMs": 19,
+      "http": 200
+    },
+    {
+      "name": "Create completed-week assessment",
+      "passed": true,
+      "durationMs": 42,
+      "http": 201
+    },
+    {
+      "name": "Assessment update uses both versions",
+      "passed": true,
+      "durationMs": 21,
+      "http": 200
+    },
+    {
+      "name": "Assessment range query",
+      "passed": true,
+      "durationMs": 14,
+      "http": 200
+    },
+    {
+      "name": "Refresh rotates both credentials",
+      "passed": true,
+      "durationMs": 11,
+      "http": 200
+    },
+    {
+      "name": "Greeting",
+      "passed": false,
+      "durationMs": 2134
+    },
+    {
+      "name": "Logout revokes test session",
+      "passed": true,
+      "durationMs": 17,
+      "http": 200,
+      "postLogoutHttp": 401
+    }
+  ],
+  "passed": 19,
+  "failed": 1
+}

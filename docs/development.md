@@ -1,7 +1,7 @@
 # HealthPilot AI 开发手册
 
-> 版本：v1.11 · 2026-12-10
-> 范围：第一章 Server（Java 服务）；第二章 Docker（WSL2、Docker Desktop、OpenSandbox）；第三章 HealthPilot-agent（Python AI 服务）
+> 版本：v1.12 · 2026-12-11
+> 范围：第一章 Server（Java 服务）；第二章 Docker（WSL2、Docker Desktop、OpenSandbox）；第三章 HealthPilot-agent（Python AI 服务）；第四章 HealthPilot-web（React 用户端）
 > 本手册记录**项目开发架构、设计约束、实现状态及技术原理**。日常启动与故障处理见《HealthPilot AI 运行手册》。
 
 ## 第一章 Server（Java 服务）
@@ -13,7 +13,7 @@ HealthPilot AI 是一个健康管理 AI 应用。用户维护健康画像与健�
 项目采用服务分层，而非让 Agent 直接承担全部业务：
 
 ```text
-React 前端（规划/开发中）
+React 前端（基础工程与 Java 接口已接入，验收见第四章）
        │ HTTP / JSON
        ▼
 Java Spring Boot 业务服务（healthpilot-server，:8080）
@@ -584,3 +584,55 @@ Python **976收集、949通过、0失败/错误/跳过、27项live排除，15.97
 2026-11-26 增加 `chronic-condition-support/references/conditions/manifest.json`，登记现有 14 个资料包。`schema_version` 表示清单结构版本，`manifest_version`/`package_version` 表示项目清单/资料包版本，不是指南版本。每项包含 ID、中文名称、检索别名、核对日期/状态、适用与排除范围摘要及四份文件路径。`files` 路径相对于清单目录，`review_record` 相对于项目根目录。别名只用于检索，不自动推导诊断或替换医学名称；详细规则仍需读取 limitations 和 sources。`source_cross_checked` 不代表临床认证。
 
 清单已完成 JSON 解析、ID 唯一性、目录覆盖及引用文件检查；未新增运行时加载代码。后续加载器应处理未知版本、缺失文件、暂停/未核对状态和不适用人群。新增或修改资料包时同步更新清单及 condition-index；当前未自动执行这些准入校验。
+
+
+## 第四章 HealthPilot-web（React 用户端）
+
+### 4.1 已实现的架构与页面（2026-12-11）
+
+`healthpilot-web` 已由 README 占位模块变为 React + TypeScript strict + Vite 工程。Ant Design 提供基础控件，React Router 管理受保护路由，Zustand 保存内存 Session / Chat，Axios 统一调用 Java，React Markdown 展示安全文本。依赖使用 npm 精确版本及 package-lock；没有引入 Next.js、Redux、Tailwind、TanStack Query、ECharts 或新的后端组件。
+
+七类页面：登录/注册、健康总览、AI 健康助手、健康画像、健康目标、每周计划、每周评估。总览来自实际画像/目标/计划，区分加载、空状态和失败；没有每日手动打卡或虚构趋势。画像和目标支持现有 CRUD 子集；计划支持列表/详情与已有草稿的版本确认；评估保留 feedbackVersion / snapshotVersion，只新建已完成周的评估。详细接口映射见 [前端验收报告](reports/frontend-foundation-2026-12-11.md)。
+
+浏览器链路为 `React → /api（Vite 开发代理 / 生产反向代理）→ Java → Python`。ChatRequest 使用 message/threadId，ChatResponse 使用 camelCase。Service JWT、RSA、公私钥、Redis、模型地址及 Key 不进入前端。生产跨域 CORS、HTTPS 和根路径静态回退需部署阶段另行配置。
+
+### 4.2 认证与私有状态边界
+
+Access / Refresh Token 仅在内存；刷新网页需要重新登录。并行 401 合并刷新，迟到的旧 Token 401 复用已轮换的凭证，每个业务请求最多一次认证重试。退出、换账号、刷新失败通过 generation 与 AbortController 清理私有状态并阻止旧响应写回；离开登录页也取消未完成登录。页面数据不缓存到 localStorage / sessionStorage。
+
+聊天支持非流式回复、快捷输入、当前会话续聊、新建会话、防重复发送、Retry-After 等待、REVIEW/REJECT 提示。非 READY 不展示业务 data / memoryCandidates / adjustmentTarget；READY 结构化结果不自动保存。Markdown 禁止原始 HTML，过滤危险链接，禁用外部图片加载。取消和超时只影响客户端等待，不保证同步后端执行停止或安全指针不提交；网络错误不自动重试聊天。
+
+客户端本次没有实现持久化会话列表、Agent Tools、SSE、HITL、RAG、长期 Memory。已有计划确认只是 Java 业务接口，不是 Agent HITL。后续工具接入仍需服务端可信身份、权限和保存前版本校验，不能用前端按钮隐藏代替后端鉴权。
+
+### 4.3 本轮验收与后续状态
+
+本轮前端 58 项离线测试全部通过（认证 8、HTTP 17、聊天 20、健康页面与加载 13），0 失败/跳过；ESLint、TypeScript strict、Build、Prettier 均通过。测试拦截真实 Axios/fetch/XHR，Mock 通过不代表模型能力通过。构建主包约 755 kB，gzip 251 kB，保留体积警告。
+
+真实 Vite 代理初轮健康业务 19 项通过、首条聊天失败；单独复查为 503。用户启动完整依赖后补测 8/8 通过，其中问候 READY/GREETING、咨询与追问 READY/HEALTH_CHAT，三轮 threadId 一致。未评价临床效果、上下文语义质量或实际 Skills 读取。实际浏览器控制连接失败，视觉/移动端及浏览器端到端验收未完成。证据与耗时见 [报告](reports/frontend-foundation-2026-12-11.md) 及其中 JSON。
+
+未修改 Java/Python 代码或重跑其全量测试；后端历史结果不作本次证据。助手未暂存/提交/推送，用户自行产生的当前前端提交为 56e1b0f；本节及报告是后续工作区更新。下一阶段按用户规划推进受控 Agent Tools，再分别验收 SSE/HITL/长期 Memory。先补足浏览器人工验收及生产部署配置，不把当前开发状态当作生产就绪。
+
+
+### 4.4 下一轮业务测试规划（2026-12-11，仅规划）
+
+已依据当前本地源码与前端验收缺口制定 [业务测试计划](reports/business-test-plan-2026-12-11.md)，共 50 个场景：账号 8、画像 6、目标 6、计划 6、周评估 8、隔离 4、聊天 6、异常恢复 4、浏览器 2。场景数不等于新增测试数量，先复用有效覆盖。
+
+重点验证真实页面操作后的 API 读回、版本冲突和事务回滚、画像变化后历史评估快照不变、A/B 用户隔离、已确认计划不可覆盖及聊天事实理解。分常规业务、异常/隔离、少量真实 AI 批次；真实 AI 计划最多 8 条顶层请求，包含失败请求，底层模型调用次数可能更多。未接入的 Agent Tools/自动保存不作为已有功能验收；不改现有架构。此轮未执行测试、未调用模型、未更改业务代码，历史通过结果不充当本计划完成证据。
+
+### 4.5 业务功能验收与待人工检查（2026-12-11，后续执行）
+
+用户已授权执行上节计划，随后指定页面由其手动检查。已完成 [业务验收报告](reports/business-acceptance-2026-12-11.md) 和 [50 项手动测试手册](testing/业务手动测试手册-2026-12-11.md)。本节是执行结果，不再把 4.4 的“仅规划”作为当前状态。
+
+修复：已有草稿替换先刷新并锁定父计划，再强制递增版本，确认共用父行锁；仅改条目也会使旧版本确认失败。确认返回实际持久化时间；并发同周评估只将已知唯一约束转换为 409，其他数据异常不伪装成重复；前端周评估取消浏览器时区 max，仍由 Java 按画像时区校验完成周。没有调整核心 Agent/安全/意图定义或引入依赖。
+
+最终前端 **63 通过**、Java **120 通过**、Python **976 收集/912 通过/64 排除（27 live、37 redis）**，无最终失败或跳过。用户最后一次重启 Java 后 **30 组 HTTP 全通过**；保留初轮 25 通过、5 失败及归因证据。前端新增 5 项、Java 新增 8 项，既有有效断言保留；Java 仅用隔离源码、专用测试库、临时密钥，Python 保持真实网络保护。
+
+真实聊天严格执行 8 条，4 READY、4 REVIEW；响应契约均通过，但事实纠正当轮 UNKNOWN/REVIEW，新会话回忆被路由 QUERY_PROFILE；首轮健康记忆提取失败。后续解释能引用纠正后的事实，仍不能将纠正当轮标为通过。澄清简答、否定附带解释、受限用药请求样本有实际结果；没有证明全部安全状态、真实 Skills 读取或长期记忆完成。语义与提取问题暂未定位根因，没有继续消耗额度调参。
+
+浏览器外观、移动端、键盘与真实端到端流程由用户按手册验收；部分功能有组件/HTTP 证据，不等于 B 类验收完成。请求幂等、草稿替换客户端版本、首次同周草稿高竞争、单进程持久化边界仍待后续。未暂存/提交/推送，保留用户已有 Git 跟踪选择与运行进程。
+
+### 4.6 手动测试流程交付与提交授权（2026-12-11）
+
+用户在上述验收结束后明确要求提交，并将手动测试流程生成到 `D:\AI\healthpilot-ai-study`。新增 [顺序操作流程](testing/手动测试流程-2026-12-11.md)，分为 20 步，覆盖注册登录、画像冲突、目标、周评估、固定计划夹具与旧版本确认、A/B 隔离、聊天及页面检查；与 50 项边界手册互相补充。
+
+工程内版本为维护源，study 目录导出为 `HealthPilot AI 手动业务测试流程.md`，链接指向本地工程中的完整手册与验收报告。此轮仅整理交付和提交已有验收成果，没有新增模型调用或重新宣称全量验收。提交限源码、测试、脚本及相关文档；保留 run.md 本地忽略规则与用户产生的编译产物改动，不自动推送。

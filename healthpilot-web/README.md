@@ -1,65 +1,100 @@
-﻿# HealthPilot Web
+# HealthPilot Web
 
-## 模块简介
+HealthPilot AI 的 React 用户端。采用每周反馈与七天计划，没有每日手动打卡。浏览器只调用 Java，Java 再调用 Python Agent。
 
-HealthPilot AI 的 Web 用户端。
+## 运行
 
-提供统一的身心健康管理界面，让用户管理健康资料、查看综合计划、完成每日打卡、与 AI 交流及查看长期健康变化。
+使用已安装的 Node.js 26.15.0 / npm 11.21.3，本项目未重装 Node 或 NVM。依赖精确版本与传递依赖分别记录在 `package.json`、`package-lock.json`。
 
-## 技术栈
+```powershell
+cd D:\AI\healthpilot-ai\healthpilot-web
+node --version
+npm --version
+npm ci
+Copy-Item .env.example .env.local
+npm run dev
+```
 
-- React
-- TypeScript
-- Vite
-- React Router
-- Tailwind CSS
-- TanStack Query
-- Zustand
-- ECharts
+访问 <http://127.0.0.1:5173/>。已有依赖时无需再次安装；已有配置时不要覆盖 `.env.local`。Vite 固定监听 127.0.0.1:5173，并启用 `strictPort`。
 
-## 主要页面
+完整联调启动顺序：MySQL → Redis / Ollama → FastAPI → Java → 前端。端口分别为 3306、6379、11434、8000、8080、5173。Java 和 Python `/health` 返回 200 不代表 Redis、模型与服务认证均可用。
 
-### 1. 用户登录与健康档案
+若出现 `vite:command-lock / Found another Vite dev process`，复用已启动的地址，或在原启动终端按 Ctrl+C 后再启动。不要默认使用 `--bypass-lock`，不要结束未知进程。验收时助手启动的 PID 19180 已退出，现有前端由用户自行启动。
 
-- 注册、登录
-- 首次健康信息录入
-- 长期健康目标设置
-- 健康资料及偏好修改
+## 配置
 
-### 2. 综合健康首页
+| 变量                   | 默认                    | 用途                                       |
+| ---------------------- | ----------------------- | ------------------------------------------ |
+| `VITE_API_BASE_URL`    | `/api`                  | 浏览器调用的 Java API 前缀                 |
+| `VITE_CHAT_TIMEOUT_MS` | `200000`                | 聊天等待上限，毫秒；不等于服务端总截止时间 |
+| `JAVA_PROXY_TARGET`    | `http://127.0.0.1:8080` | 仅 Vite 开发服务器使用的代理目标           |
 
-- 今日健康状态
-- 当前计划及任务完成情况
-- 健康趋势摘要
-- AI 健康建议
+`VITE_*` 都是公开的构建配置，不能写入 JWT、密码、Service JWT、RSA 密钥或模型 Key。生产默认采用同源 `/api` 反向代理；Vite 开发代理不会进入 `dist`。跨域生产地址需要 Java 另行配置允许的 CORS 来源，本次没有修改后端安全配置。BrowserRouter 部署在站点根路径，需要 Web 服务将非 API 页面路径回退到 `index.html`。
 
-### 3. 健康计划
+## 技术与目录
 
-- 每日任务安排
-- 每周、每月计划
-- 任务打卡
-- 计划修改与确认
+React 19、TypeScript 6（strict）、Vite 8、Ant Design 6、React Router 8、Zustand 5、Axios、React Markdown。Vitest + React Testing Library，ESLint + Prettier。具体补丁版本见验收报告和锁文件。
 
-### 4. AI 健康伙伴
+```text
+src/
+  api/          # Java HTTP、统一错误、认证刷新、业务接口
+  stores/       # 仅内存 session / chat
+  layouts/      # 桌面侧栏、移动导航、受保护内容区
+  pages/        # 登录注册、总览、聊天、画像、目标、计划、评估
+  components/   # 安全 Markdown、反馈与空状态
+  hooks/        # 可取消的数据加载、过期结果隔离
+  types/        # Java DTO 对应类型
+  utils/        # 日期与枚举中文映射
+  styles/       # 响应式样式
+  test/         # 4 个测试文件及共享离线替身
+scripts/http-smoke.mjs   # 显式执行的本机真实 HTTP 验收
+```
 
-- 流式 AI 对话
-- 健康问题交流
-- 心理健康支持
-- 计划调整建议
+## 已接入功能
 
-### 5. 健康复盘
+- 注册、登录、退出、受保护路由；Access / Refresh Token 仅保存在内存，刷新网页需要重新登录。
+- 多个 401 合并为一次刷新；旧 Token 的迟到 401 不重复轮换；最多重试认证一次。退出或换账号取消在途请求并清除私有界面、对话和错误状态。
+- 健康画像查询、创建、修改、显式清空字段；保留版本校验。
+- 健康目标查询、创建、编辑和状态更新；已结束目标不可编辑。
+- 七天计划列表、详情、已有草稿的业务确认；确认请求携带版本。此确认不是 Agent HITL 编排。
+- 每周评估按日期查询、新建、修改；保留反馈/快照两个版本，要求实际选择主观反馈，创建只允许已完成的周。
+- AI 非流式对话、快捷提问、Markdown、当前会话续聊、新建对话、防重复发送、429 等待提示、503/超时反馈；非 READY 不展示业务数据及记忆候选。
 
-- 每周和每月复盘
-- 历史计划对比
-- 情绪、睡眠、活动等趋势图
-- 下一周期综合计划
+暂未提供 AI 生成并保存计划、Agent Tools、SSE、HITL、RAG、长期 Memory、持久化对话列表。服务返回结构化 READY 数据不会被前端擅自保存；服务端尚未接入的业务不伪造成功状态。没有使用旧 README 中的 Tailwind / TanStack Query / ECharts，也没有虚构健康趋势。
 
-## 设计原则
+## 验证
 
-用户端以统一健康计划为中心，不将身体、心理、饮食和睡眠拆成相互独立的管理系统。
+```powershell
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npm run format:check
+```
 
-优先实现桌面及移动浏览器兼容，后期可扩展 React Native 客户端。
+单元测试默认完全离线，未提供替身的 HTTP 调用会失败；不调用 Java、Redis 或模型。2026-12-11 业务验收后为 63 项通过，0 失败/跳过（原 58 + 新增 5）。构建成功但主包约 755 kB（gzip 251 kB），仍有 Vite 体积提示，未通过调整阈值隐藏。
 
-## 开发状态
+真实测试必须由开发者明确执行：
 
-项目初始化阶段，功能将逐步实现。
+```powershell
+# 创建独立虚构测试账号及健康数据，不调用聊天模型
+node scripts/http-smoke.mjs --run
+# 仅补测登录、三条聊天和退出，会访问真实模型链路
+node scripts/http-smoke.mjs --run --models --chat-only
+# 两个独立虚构账号的业务/版本/隔离检查，不调用模型
+node scripts/business-http.mjs --run
+# 真实语义样本，最多8条串行顶层请求，失败不自动重试；须另行明确授权
+node scripts/chat-business-http.mjs --run --models
+```
+
+测试通过 Vite `/api` 代理，生成 `test-results/http-*.json`（Git 忽略），不输出或保存密码和 Token。测试账号前缀 `web-smoke-`；不会清理业务库，虚构测试记录会保留。重复运行会新增测试账号，不应当作压力测试使用。
+
+完整结果和边界见 [前端验收报告](../docs/reports/frontend-foundation-2026-12-11.md)。
+
+后续业务检查 30 组 HTTP 全通过；真实聊天 8 条响应契约通过，仍有纠正/回忆路由和健康记忆提取缺口，详见 [业务验收报告](../docs/reports/business-acceptance-2026-12-11.md)。页面由开发者按 [手动测试手册](../docs/testing/业务手动测试手册-2026-12-11.md) 检查；不能把组件/HTTP 测试当成已完成浏览器验收。
+
+## 已知边界
+
+内存 Token 不能消除同源 XSS 风险；Markdown 禁止原始 HTML、危险链接及远程图片请求。页面禁止记录凭证与健康内容。客户端取消/超时无法保证同步 Java/Python 任务停止，网络失败不自动重发聊天。Python 重启会使旧内存会话失效，403 后应手动新建对话。
+
+真实模型效果、Skills 实际读取、移动端视觉细节、生产 HTTPS/CORS/静态托管仍需独立验收；离线替身通过不代表这些能力已经通过。

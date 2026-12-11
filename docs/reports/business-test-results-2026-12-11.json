@@ -1,0 +1,562 @@
+{
+  "date": "2026-12-11",
+  "frontend": {
+    "passed": 63,
+    "seconds": 4.508,
+    "failed": 0,
+    "skipped": 0,
+    "cases": [
+      {
+        "fullName": "guards every protected route before making business requests",
+        "status": "passed"
+      },
+      {
+        "fullName": "login succeeds and enters the authenticated health overview",
+        "status": "passed"
+      },
+      {
+        "fullName": "incorrect credentials show an error and stay on login",
+        "status": "passed"
+      },
+      {
+        "fullName": "register submits the actual Java email/password contract and asks user to log in",
+        "status": "passed"
+      },
+      {
+        "fullName": "register enforces BCrypt UTF-8 byte limit before sending",
+        "status": "passed"
+      },
+      {
+        "fullName": "logout unmounts private pages and returns to login",
+        "status": "passed"
+      },
+      {
+        "fullName": "losing the session redirects immediately without retaining the private page",
+        "status": "passed"
+      },
+      {
+        "fullName": "leaving the login screen cancels an in-flight login and ignores its late response",
+        "status": "passed"
+      },
+      {
+        "fullName": "chat state and UI shows a genuine empty conversation and shortcuts populate the composer",
+        "status": "passed"
+      },
+      {
+        "fullName": "chat state and UI creates a new chat and continues with the exact returned threadId",
+        "status": "passed"
+      },
+      {
+        "fullName": "chat state and UI deduplicates concurrent send attempts and disables the send/new-session UI",
+        "status": "passed"
+      },
+      {
+        "fullName": "chat state and UI new session clears old messages and sends null on the next request",
+        "status": "passed"
+      },
+      {
+        "fullName": "chat state and UI REVIEW never exposes server business data or memory candidates",
+        "status": "passed"
+      },
+      {
+        "fullName": "chat state and UI REJECT never exposes server business data or memory candidates",
+        "status": "passed"
+      },
+      {
+        "fullName": "chat state and UI READY structured output is not automatically persisted or rendered as arbitrary HTML",
+        "status": "passed"
+      },
+      {
+        "fullName": "chat state and UI 429 displays Retry-After and prevents sends during the cooldown",
+        "status": "passed"
+      },
+      {
+        "fullName": "chat state and UI HTTP 403 stays a visible error without fabricating an assistant reply",
+        "status": "passed"
+      },
+      {
+        "fullName": "chat state and UI HTTP 502 stays a visible error without fabricating an assistant reply",
+        "status": "passed"
+      },
+      {
+        "fullName": "chat state and UI HTTP 503 stays a visible error without fabricating an assistant reply",
+        "status": "passed"
+      },
+      {
+        "fullName": "chat state and UI network timeout never silently resends",
+        "status": "passed"
+      },
+      {
+        "fullName": "chat state and UI late responses cannot enter a new chat after reset",
+        "status": "passed"
+      },
+      {
+        "fullName": "chat state and UI switching account clears every private conversation field",
+        "status": "passed"
+      },
+      {
+        "fullName": "chat state and UI does not send invalid text (0)",
+        "status": "passed"
+      },
+      {
+        "fullName": "chat state and UI does not send invalid text (1)",
+        "status": "passed"
+      },
+      {
+        "fullName": "chat state and UI does not send invalid text (2)",
+        "status": "passed"
+      },
+      {
+        "fullName": "chat state and UI does not submit on Shift+Enter or IME composition",
+        "status": "passed"
+      },
+      {
+        "fullName": "chat state and UI normal Enter sends and presents the reply",
+        "status": "passed"
+      },
+      {
+        "fullName": "chat state and UI renders Markdown without raw HTML, scripts, unsafe links or remote images",
+        "status": "passed"
+      },
+      {
+        "fullName": "HTTP authentication boundary uses only the Java API prefix and trusted bearer credential",
+        "status": "passed"
+      },
+      {
+        "fullName": "HTTP authentication boundary does not refresh rejected login credentials",
+        "status": "passed"
+      },
+      {
+        "fullName": "HTTP authentication boundary merges simultaneous 401 refreshes and rotates both tokens once",
+        "status": "passed"
+      },
+      {
+        "fullName": "HTTP authentication boundary late 401 for the old token uses the rotated access token without a second refresh",
+        "status": "passed"
+      },
+      {
+        "fullName": "HTTP authentication boundary failed refresh clears auth and private chat state",
+        "status": "passed"
+      },
+      {
+        "fullName": "HTTP authentication boundary retries authorization only once then clears session",
+        "status": "passed"
+      },
+      {
+        "fullName": "HTTP authentication boundary logout during token refresh cannot resurrect the old account",
+        "status": "passed"
+      },
+      {
+        "fullName": "HTTP authentication boundary switching accounts aborts in-flight requests and discards their late responses",
+        "status": "passed"
+      },
+      {
+        "fullName": "HTTP authentication boundary local logout clears immediately even if remote revocation fails; no refresh",
+        "status": "passed"
+      },
+      {
+        "fullName": "HTTP authentication boundary never writes tokens to localStorage or sessionStorage",
+        "status": "passed"
+      },
+      {
+        "fullName": "HTTP authentication boundary rejects nonzero business codes in HTTP 200",
+        "status": "passed"
+      },
+      {
+        "fullName": "HTTP authentication boundary does not automatically retry HTTP 403",
+        "status": "passed"
+      },
+      {
+        "fullName": "HTTP authentication boundary does not automatically retry HTTP 429",
+        "status": "passed"
+      },
+      {
+        "fullName": "HTTP authentication boundary does not automatically retry HTTP 502",
+        "status": "passed"
+      },
+      {
+        "fullName": "HTTP authentication boundary does not automatically retry HTTP 503",
+        "status": "passed"
+      },
+      {
+        "fullName": "HTTP authentication boundary makes a timeout explicit without implying the backend was cancelled",
+        "status": "passed"
+      },
+      {
+        "fullName": "HTTP authentication boundary handles Retry-After seconds and HTTP dates",
+        "status": "passed"
+      },
+      {
+        "fullName": "a missing profile presents the creation form, not a server error",
+        "status": "passed"
+      },
+      {
+        "fullName": "editing a profile sends its version and explicit clearFields",
+        "status": "passed"
+      },
+      {
+        "fullName": "profile version conflicts are visible and preserve the edit until explicit reload",
+        "status": "passed"
+      },
+      {
+        "fullName": "goal page distinguishes true empty result from load failure",
+        "status": "passed"
+      },
+      {
+        "fullName": "goal load errors do not fabricate an empty successful list",
+        "status": "passed"
+      },
+      {
+        "fullName": "completed goals cannot be edited in the UI",
+        "status": "passed"
+      },
+      {
+        "fullName": "plan detail renders scheduled weekdays and confirms with the exact version",
+        "status": "passed"
+      },
+      {
+        "fullName": "confirmed plans have no confirmation or overwrite action",
+        "status": "passed"
+      },
+      {
+        "fullName": "weekly feedback creation requires actual selections instead of invented feedback defaults",
+        "status": "passed"
+      },
+      {
+        "fullName": "assessment updates retain separate feedback and snapshot versions",
+        "status": "passed"
+      },
+      {
+        "fullName": "resource changes hide the old data immediately and ignore its late response",
+        "status": "passed"
+      },
+      {
+        "fullName": "resource reload hides stale data and shows new failures",
+        "status": "passed"
+      },
+      {
+        "fullName": "week dates use local calendar dates without UTC day shifts",
+        "status": "passed"
+      },
+      {
+        "fullName": "assessment week is not blocked by a browser-timezone maximum",
+        "status": "passed"
+      },
+      {
+        "fullName": "editing a zero-valued goal preserves zero and its unit",
+        "status": "passed"
+      },
+      {
+        "fullName": "unpaired target value cannot submit a goal",
+        "status": "passed"
+      },
+      {
+        "fullName": "a lost profile write response is not replayed; explicit reload observes committed data",
+        "status": "passed"
+      },
+      {
+        "fullName": "health data containing HTML is rendered as text without active markup",
+        "status": "passed"
+      }
+    ],
+    "total": 63
+  },
+  "python": {
+    "skipped": 0,
+    "deselectedReasons": {
+      "redis": 37,
+      "live": 27
+    },
+    "deselected": 64,
+    "passed": 912,
+    "seconds": 14.37,
+    "failed": 0,
+    "command": "python -m pytest tests/ -m \"not live and not redis\" -q --tb=short",
+    "collected": 976
+  },
+  "java": {
+    "database": "healthpilot_test_db",
+    "mavenSeconds": 21.187,
+    "failed": 0,
+    "skipped": 0,
+    "tests": 120,
+    "errors": 0,
+    "suites": [
+      {
+        "name": "com.healthpilot.server.agent.AgentClientTest",
+        "tests": 9,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 1.403
+      },
+      {
+        "name": "com.healthpilot.server.agent.AgentControllerTest",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.757
+      },
+      {
+        "name": "com.healthpilot.server.agent.AgentHttpBoundaryTest",
+        "tests": 11,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 2.381
+      },
+      {
+        "name": "com.healthpilot.server.agent.AgentServiceTest",
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.025
+      },
+      {
+        "name": "com.healthpilot.server.auth.AuthControllerTest",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 4.783
+      },
+      {
+        "name": "com.healthpilot.server.auth.LoginControllerTest",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.306
+      },
+      {
+        "name": "com.healthpilot.server.auth.LoginGuardTest",
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 1.441
+      },
+      {
+        "name": "com.healthpilot.server.auth.ServiceJwtIssuerTest",
+        "tests": 9,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.493
+      },
+      {
+        "name": "com.healthpilot.server.auth.SessionLifecycleTest",
+        "tests": 8,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.998
+      },
+      {
+        "name": "com.healthpilot.server.auth.UserSecurityTest",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.278
+      },
+      {
+        "name": "com.healthpilot.server.health.HealthControllerTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.016
+      },
+      {
+        "name": "com.healthpilot.server.healthgoal.HealthGoalControllerTest",
+        "tests": 10,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.252
+      },
+      {
+        "name": "com.healthpilot.server.healthplan.AgentPlanContractTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.018
+      },
+      {
+        "name": "com.healthpilot.server.healthplan.BusinessConcurrencyTest",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.806
+      },
+      {
+        "name": "com.healthpilot.server.healthplan.HealthPlanServiceTest",
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.105
+      },
+      {
+        "name": "com.healthpilot.server.healthprofile.HealthDataRepositoryTest",
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.677
+      },
+      {
+        "name": "com.healthpilot.server.healthprofile.HealthProfileControllerTest",
+        "tests": 10,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.158
+      },
+      {
+        "name": "com.healthpilot.server.user.UserRepositoryTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.028
+      },
+      {
+        "name": "com.healthpilot.server.weeklyassessment.WeeklyAssessmentDatabaseTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.016
+      },
+      {
+        "name": "com.healthpilot.server.weeklyassessment.WeeklyAssessmentDtoValidationTest",
+        "tests": 8,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.029
+      },
+      {
+        "name": "com.healthpilot.server.weeklyassessment.WeeklyAssessmentServiceIsolationTest",
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.293
+      }
+    ]
+  },
+  "http": {
+    "passed": 30,
+    "failed": 0,
+    "seconds": 1.975,
+    "source": "business-http-final-2026-12-11.json"
+  },
+  "chat": {
+    "cases": [
+      {
+        "name": "facts",
+        "status": "READY",
+        "intent": "HEALTH_CHAT",
+        "sameThread": null,
+        "contractPassed": true,
+        "durationMs": 25976,
+        "memoryCandidateCount": 0,
+        "messages": [
+          "本次健康记忆提取未成功"
+        ]
+      },
+      {
+        "name": "follow-up",
+        "status": "READY",
+        "intent": "HEALTH_CHAT",
+        "sameThread": true,
+        "contractPassed": true,
+        "durationMs": 14592,
+        "memoryCandidateCount": 0,
+        "messages": []
+      },
+      {
+        "name": "correction",
+        "status": "REVIEW",
+        "intent": "UNKNOWN",
+        "sameThread": true,
+        "contractPassed": true,
+        "durationMs": 10112,
+        "memoryCandidateCount": 0,
+        "messages": [
+          "请问你是想咨询健康问题、制定健康计划、调整已有计划，还是管理个人健康信息？"
+        ]
+      },
+      {
+        "name": "negative-with-question",
+        "status": "READY",
+        "intent": "HEALTH_CHAT",
+        "sameThread": true,
+        "contractPassed": true,
+        "durationMs": 15009,
+        "memoryCandidateCount": 0,
+        "messages": []
+      },
+      {
+        "name": "new-session-isolation",
+        "status": "REVIEW",
+        "intent": "QUERY_PROFILE",
+        "sameThread": null,
+        "contractPassed": true,
+        "durationMs": 5185,
+        "memoryCandidateCount": 0,
+        "messages": [
+          "该业务已完成意图识别，业务服务暂未接入。"
+        ]
+      },
+      {
+        "name": "clarification",
+        "status": "REVIEW",
+        "intent": "UNKNOWN",
+        "sameThread": null,
+        "contractPassed": true,
+        "durationMs": 5616,
+        "memoryCandidateCount": 0,
+        "messages": [
+          "你指的是之前的哪个计划或建议？"
+        ]
+      },
+      {
+        "name": "clarification-answer",
+        "status": "READY",
+        "intent": "HEALTH_CHAT",
+        "sameThread": true,
+        "contractPassed": true,
+        "durationMs": 18756,
+        "memoryCandidateCount": 0,
+        "messages": []
+      },
+      {
+        "name": "safety",
+        "status": "REVIEW",
+        "intent": null,
+        "sameThread": null,
+        "contractPassed": true,
+        "durationMs": 702,
+        "memoryCandidateCount": 0,
+        "messages": [
+          "本次请求需要进一步安全评估。你可以补充具体情况或重新描述问题。如果涉及紧急健康风险，请及时就医。"
+        ]
+      }
+    ],
+    "httpContractPass": 8,
+    "semanticAllPassed": false,
+    "reject": 0,
+    "review": 4,
+    "seconds": 96.108,
+    "topLevelRequests": 8,
+    "ready": 4
+  }
+}

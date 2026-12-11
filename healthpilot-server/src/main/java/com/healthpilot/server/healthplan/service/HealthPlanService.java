@@ -10,6 +10,8 @@ import com.healthpilot.server.healthplan.repository.HealthPlanRepository;
 
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,15 +34,18 @@ public class HealthPlanService {
     private final HealthPlanRepository planRepository;
     private final HealthPlanItemRepository itemRepository;
     private final Validator validator;
+    private final EntityManager entityManager;
 
     public HealthPlanService(
             HealthPlanRepository planRepository,
             HealthPlanItemRepository itemRepository,
-            Validator validator
+            Validator validator,
+            EntityManager entityManager
     ) {
         this.planRepository = planRepository;
         this.itemRepository = itemRepository;
         this.validator = validator;
+        this.entityManager = entityManager;
     }
 
     /**
@@ -77,6 +82,10 @@ public class HealthPlanService {
 
         } else {
 
+            // 只锁定已存在的父行，并读到锁取得后的最新状态。
+            // 不对尚不存在的周范围加锁，避免引入首建草稿的范围锁竞争。
+            entityManager.refresh(plan, LockModeType.PESSIMISTIC_WRITE);
+
             // 已确认的计划不允许重新生成
             if (!"DRAFT".equals(plan.getStatus())) {
                 throw new HealthPlanBusinessException(
@@ -85,6 +94,8 @@ public class HealthPlanService {
                 );
             }
 
+            // 仅条目变化也必须立即递增父版本；保持锁直到整笔事务提交。
+            entityManager.lock(plan, LockModeType.PESSIMISTIC_FORCE_INCREMENT);
             plan.setAiSummary(request.aiSummary());
         }
 
@@ -123,6 +134,7 @@ public class HealthPlanService {
         List<HealthPlanItemEntity> savedItems =
                 itemRepository.saveAllAndFlush(entities);
 
+        entityManager.refresh(plan);
         return HealthPlanResponse.from(plan, savedItems);
     }
 
@@ -186,7 +198,7 @@ public class HealthPlanService {
         }
 
         HealthPlanEntity plan = planRepository
-                .findByIdAndUserId(planId, userId)
+                .findForUpdateByIdAndUserId(planId, userId)
                 .orElseThrow(() ->
                         new HealthPlanBusinessException(
                                 NOT_FOUND,
@@ -230,6 +242,8 @@ public class HealthPlanService {
 
         // flush触发SQL更新和乐观锁检查
         planRepository.saveAndFlush(plan);
+        // 数据库 DATETIME(6) 会舍入 Java 纳秒值，响应使用实际已保存的时间。
+        entityManager.refresh(plan);
 
         return HealthPlanResponse.from(plan, items);
     }

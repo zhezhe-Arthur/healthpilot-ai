@@ -1,0 +1,199 @@
+{
+  "startedAt": "2026-12-11T07:52:21.932Z",
+  "base": "http://127.0.0.1:5173/api/v1",
+  "syntheticOnly": true,
+  "modelRequests": 0,
+  "cases": [
+    {
+      "id": "AUTH-02",
+      "name": "protected request, duplicate registration, wrong password",
+      "passed": true,
+      "durationMs": 75
+    },
+    {
+      "id": "AUTH-03",
+      "name": "invalid email, blank/short password, UTF-8 password limit",
+      "passed": true,
+      "durationMs": 14
+    },
+    {
+      "id": "WEEK-01",
+      "name": "missing profile rejects assessment without creating partial rows",
+      "passed": true,
+      "durationMs": 64
+    },
+    {
+      "id": "PRO-01",
+      "name": "Chinese profile and enum/decimal/timezone round trip",
+      "passed": true,
+      "durationMs": 8
+    },
+    {
+      "id": "PRO-04",
+      "name": "concurrent profile creation creates exactly one",
+      "passed": true,
+      "durationMs": 24
+    },
+    {
+      "id": "PRO-02",
+      "name": "partial update preserves omitted fields and increments version",
+      "passed": true,
+      "durationMs": 34
+    },
+    {
+      "id": "PRO-03",
+      "name": "null preserves fields; explicit clear; invalid clear never changes state",
+      "passed": true,
+      "durationMs": 65
+    },
+    {
+      "id": "PRO-05",
+      "name": "same-version concurrent profile writes have one winner",
+      "passed": true,
+      "durationMs": 19
+    },
+    {
+      "id": "PRO-06",
+      "name": "invalid year/height/precision/enum/timezone/notes leave profile intact",
+      "passed": true,
+      "durationMs": 83
+    },
+    {
+      "id": "GOAL-01",
+      "name": "create/edit/list goal round trip",
+      "passed": true,
+      "durationMs": 32
+    },
+    {
+      "id": "GOAL-02",
+      "name": "zero target preserved; unpaired, negative, overprecision targets rejected",
+      "passed": true,
+      "durationMs": 38
+    },
+    {
+      "id": "GOAL-03",
+      "name": "ACTIVE -> PAUSED -> ACTIVE",
+      "passed": true,
+      "durationMs": 42
+    },
+    {
+      "id": "GOAL-05",
+      "name": "clear target pair, description, date; reject stale and blank/unknown updates",
+      "passed": true,
+      "durationMs": 35
+    },
+    {
+      "id": "GOAL-06",
+      "name": "concurrent edit/end rejects stale write; final state matches winner",
+      "passed": true,
+      "durationMs": 19
+    },
+    {
+      "id": "GOAL-04",
+      "name": "ended goal cannot be edited or restored",
+      "passed": true,
+      "durationMs": 38
+    },
+    {
+      "id": "PLAN-01",
+      "name": "plan read sorts items and preserves weekdays/category",
+      "passed": true,
+      "durationMs": 15
+    },
+    {
+      "id": "PLAN-06",
+      "name": "invalid drafts do not replace existing content",
+      "passed": true,
+      "durationMs": 102
+    },
+    {
+      "id": "PLAN-02",
+      "name": "draft replacement removes old items",
+      "passed": true,
+      "durationMs": 36
+    },
+    {
+      "id": "PLAN-03/04",
+      "name": "exact confirmation persists; repeated/stale confirmation and overwrite denied",
+      "passed": true,
+      "durationMs": 54
+    },
+    {
+      "id": "PLAN-05",
+      "name": "item-only replacement advances version; old confirmation must fail",
+      "passed": true,
+      "durationMs": 40
+    },
+    {
+      "id": "WEEK-02",
+      "name": "zero metrics, explicit clearing and feedback persisted",
+      "passed": true,
+      "durationMs": 26
+    },
+    {
+      "id": "WEEK-03",
+      "name": "current/future/non-Monday assessments rejected",
+      "passed": true,
+      "durationMs": 17
+    },
+    {
+      "id": "WEEK-04",
+      "name": "concurrent duplicate week creates one feedback/snapshot pair",
+      "passed": true,
+      "durationMs": 21
+    },
+    {
+      "id": "WEEK-05",
+      "name": "feedback-only and metrics-only versions update independently",
+      "passed": true,
+      "durationMs": 24
+    },
+    {
+      "id": "WEEK-06",
+      "name": "one stale version rejects entire mixed transaction",
+      "passed": true,
+      "durationMs": 28
+    },
+    {
+      "id": "WEEK-07",
+      "name": "historical profile snapshot immutable; next week uses changed profile",
+      "passed": true,
+      "durationMs": 28
+    },
+    {
+      "id": "WEEK-08",
+      "name": "date ranges: endpoints, empty, reversed, 366/367 day difference",
+      "passed": true,
+      "durationMs": 39
+    },
+    {
+      "id": "ISO-01",
+      "name": "other account cannot mutate goal/confirm plan; own list/profile isolated",
+      "passed": true,
+      "durationMs": 43
+    },
+    {
+      "id": "ISO-02",
+      "name": "same-week records belong to principal; injected userId ignored",
+      "passed": true,
+      "durationMs": 29
+    },
+    {
+      "id": "AUTH-01/08",
+      "name": "logout denies old access; re-login preserves profile; refresh rotates credentials",
+      "passed": true,
+      "durationMs": 109
+    }
+  ],
+  "planVersionEvidence": {
+    "originalVersion": 0,
+    "replacedVersion": 1,
+    "staleConfirmHttp": 409,
+    "persistedStatus": "DRAFT",
+    "persistedQuantity": 20
+  },
+  "logoutFailure": true,
+  "finishedAt": "2026-12-11T07:52:23.907Z",
+  "passed": 30,
+  "failed": 0
+}

@@ -11,6 +11,8 @@ import com.healthpilot.server.weeklyassessment.repository.HealthProfileSnapshotR
 import com.healthpilot.server.weeklyassessment.repository.WeeklyFeedbackRepository;
 
 import jakarta.persistence.EntityManager;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -96,8 +98,26 @@ public class WeeklyAssessmentService {
             applyMetrics(snapshot, request.healthSnapshot());
         }
 
-        feedbackRepository.saveAndFlush(feedback);
-        snapshotRepository.saveAndFlush(snapshot);
+        try {
+            feedbackRepository.saveAndFlush(feedback);
+            snapshotRepository.saveAndFlush(snapshot);
+        } catch (DataIntegrityViolationException exception) {
+            // 存在性检查不能消除并发插入竞态；只转换本业务的两个唯一约束。
+            // 继续抛出异常使整笔事务回滚，不能在失败事务里查询或重试。
+            for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+                if (cause instanceof ConstraintViolationException violation) {
+                    String name = violation.getConstraintName();
+                    if (name != null) {
+                        String constraint = name.substring(name.lastIndexOf('.') + 1);
+                        if (constraint.equals("uk_weekly_feedback_user_week")
+                                || constraint.equals("uk_health_snapshot_user_week")) {
+                            throw error(ALREADY_EXISTS, "该周健康评估已存在");
+                        }
+                    }
+                }
+            }
+            throw exception;
+        }
 
         entityManager.refresh(feedback);
         entityManager.refresh(snapshot);

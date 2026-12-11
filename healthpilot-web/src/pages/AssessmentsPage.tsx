@@ -179,7 +179,8 @@ function AssessmentEditor({
           ]}
           extra="只能新建已经结束的一周；具体以健康画像时区和服务器校验为准。"
         >
-          <Input type="date" disabled={Boolean(existing)} max={weeksAgo(1)} />
+          {/* 浏览器与画像时区可能跨周；周是否结束由服务端按画像时区判断。 */}
+          <Input type="date" disabled={Boolean(existing)} />
         </Form.Item>
         <div className="form-grid">
           <Form.Item

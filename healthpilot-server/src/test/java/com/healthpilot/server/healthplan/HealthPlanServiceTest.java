@@ -268,4 +268,31 @@ class HealthPlanServiceTest {
                 )
         );
     }
+
+    @Test
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    void itemOnlyReplacementMustAdvanceParentVersion() {
+        // Separate service transactions reproduce separate HTTP requests; no enclosing test transaction.
+        var original = service.saveDraft(userId, validRequest());
+        var replacement = new SaveHealthPlanDraftRequest(WEEK, original.aiSummary(),
+                List.of(new HealthPlanItemInput("BODY", "修改后的虚构活动", null,
+                        "1,3", new BigDecimal("20"), "分钟", 0)));
+        var changed = service.saveDraft(userId, replacement);
+        assertTrue(changed.version() > original.version(),
+                "Changing child items must invalidate the version presented for confirmation");
+        assertEquals(changed.version(), jdbcTemplate.queryForObject(
+                "SELECT version FROM health_plans WHERE id = ?", Long.class, original.id()));
+        var exception = assertThrows(HealthPlanBusinessException.class,
+                () -> service.confirm(userId, original.id(), new ConfirmHealthPlanRequest(original.version())));
+        assertEquals(HealthPlanBusinessException.Reason.VERSION_CONFLICT, exception.getReason());
+    }
+
+    @Test
+    void confirmationResponseMustMatchPersistedTimestamp() {
+        var draft = service.saveDraft(userId, validRequest());
+        var confirmed = service.confirm(userId, draft.id(), new ConfirmHealthPlanRequest(draft.version()));
+        assertEquals(jdbcTemplate.queryForObject(
+                "SELECT confirmed_at FROM health_plans WHERE id = ?",
+                java.time.LocalDateTime.class, draft.id()), confirmed.confirmedAt());
+    }
 }
