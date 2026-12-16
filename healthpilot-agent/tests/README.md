@@ -2,13 +2,16 @@
 
 按功能组织测试；2026-12-10新增认证/归属安全链，原有效测试和断言保留。
 
-最新验收：976项收集、949通过、0失败/错误/跳过、27项live排除，15.97秒；其中37项真实Redis。新增api/test_security_chain.py使用真RS256、Redis防重放/限流/归属，10/40/100并发；runtime保留真InMemorySaver验证同会话完整性及跨会话隔离。shared/api_fixtures只用于显式隔离的旧Adapter/容量测试，不可用于安全链测试。完整[跨服务验收](../../docs/reports/cross-service-acceptance-2026-12-10.md)另含Java112项和真实HTTP记录。
+2026-12-16 验收收集 1104 项，离线 1040 项与真实 Redis 37 项分别通过。27 项 live 未运行，另用独立实例执行 6 次真实模型请求。详细结果及运行边界见[双向认证验收](../../docs/reports/bidirectional-service-auth-acceptance-2026-12-16.md)。
+
+2026-12-10 历史验收，976项收集、949通过、0失败/错误/跳过、27项live排除，15.97秒；其中37项真实Redis。新增api/test_security_chain.py使用真RS256、Redis防重放/限流/归属，10/40/100并发；runtime保留真InMemorySaver验证同会话完整性及跨会话隔离。shared/api_fixtures只用于显式隔离的旧Adapter/容量测试，不可用于安全链测试。完整[跨服务验收](../../docs/reports/cross-service-acceptance-2026-12-10.md)另含Java112项和真实HTTP记录。
 
 手工verify_cross_service_http会创建专用测试账号；--models会调用真实模型，--greeting-only仅做最小问候联调。verify_service_jwt_http只读指定私钥，不打印JWT；--epoch-test仅生成随机UUID、带TTL的合成归属并清理自身Key。不得误当普通单元测试自动运行。
 
 | 目录 | 内容 |
 |---|---|
 | `api/` | Chat 请求/响应契约、Adapter、HTTP限流、线程饱和及客户端取消行为 |
+| `schemas/` | 健康画像 DTO 的别名、日期时间、数值、空值及实例重新校验 |
 | `infrastructure/` | 按模块分为concurrency、redis_client、lifespan、cache、singleflight、rate_limiter、service_auth、thread_ownership；包含真实内存安全恢复与Redis集成 |
 | `services/` | 非健康领域轻量问答输出与异常行为 |
 | `guardrails/` | 安全模型配置、响应解析、中间件、降级回复及真实安全模型用例 |
@@ -18,7 +21,7 @@
 | `runtime/` | Runtime 编排、多轮上下文与并发、同周草稿调整契约及真实双 Agent 验收 |
 | `skills/` | Skills 元数据和内部引用路径检查 |
 | `shared/` | 共享计划数据、项目路径及显式启用的 Mock 状态/输入审查 fixture，不放测试用例 |
-| `manual/` | 手工调用脚本，不由 pytest 自动执行 |
+| `manual/` | 手工调用脚本，不由 pytest 自动执行。`bidirectional_acceptance.py` 使用测试库、临时 RSA、独立端口与随机 Redis 前缀。`--web` 经 Vite 预览代理，`--live` 单独运行真实模型并可能产生费用。 |
 
 从 `healthpilot-agent` 目录使用对应虚拟环境的 Python 执行：
 

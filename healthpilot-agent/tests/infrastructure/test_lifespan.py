@@ -16,8 +16,12 @@ def test_cancelled_lifespan_still_closes_redis(redis_mocks):
         limiter = to_thread.current_default_thread_limiter()
         original = limiter.total_tokens
         with anyio.CancelScope() as scope:
-            async with main.lifespan(FastAPI()):
+            application = FastAPI()
+            async with main.lifespan(application):
+                client = application.state.java_business_client
                 scope.cancel()
+        assert client._client.is_closed
+        assert application.state.java_business_client is None
         redis_mocks[1].assert_called_once()
         assert limiter.total_tokens == original
 
@@ -58,6 +62,35 @@ def app():
 # ==========================================
 # 1. 启动时检查 Redis
 # ==========================================
+
+def test_restart_has_fresh_client_and_no_shared_identity(redis_mocks):
+    application = main.create_app()
+    previous = None
+    for _ in range(2):
+        with TestClient(application) as http:
+            current = application.state.java_business_client
+            assert current is not previous and not current._client.is_closed
+            assert set(application.state._state) == {"java_business_client"}
+            assert "authorization" not in current._client.headers
+            assert "x-user-delegation" not in current._client.headers
+            assert http.get("/health").status_code == 200
+        assert current._client.is_closed and application.state.java_business_client is None
+        previous = current
+
+
+@pytest.mark.anyio
+async def test_java_close_failure_still_closes_redis_and_restores_capacity(app, redis_mocks, monkeypatch):
+    original = to_thread.current_default_thread_limiter().total_tokens
+    client = Mock()
+    client.close.side_effect = RuntimeError("close failed")
+    monkeypatch.setattr(main, "JavaBusinessClient", lambda: client)
+    with pytest.raises(RuntimeError, match="close failed"):
+        async with main.lifespan(app):
+            assert app.state.java_business_client is client
+    redis_mocks[1].assert_called_once()
+    assert app.state.java_business_client is None
+    assert to_thread.current_default_thread_limiter().total_tokens == original
+
 
 def test_startup_ping(app, redis_mocks):
 

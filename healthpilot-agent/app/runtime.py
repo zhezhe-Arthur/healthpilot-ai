@@ -29,6 +29,25 @@ from app.guardrails.safety_response import (
     resolve_service_failure,
 )
 
+import string
+
+from app.runtime_context import BusinessRequestContext
+
+
+from app.schemas.health_profile import (
+    ActivityLevel,
+    HealthProfileResponse,
+)
+
+from app.infrastructure.java_business_client import (
+    JavaBusinessClientError,
+    JavaBusinessAuthenticationError,
+    JavaBusinessAccessDeniedError,
+    JavaBusinessNotFoundError,
+    JavaBusinessUnavailableError,
+    JavaBusinessResponseError,
+)
+
 # 统一意图识别入口
 from app.intent.resolver import resolve_intent
 
@@ -667,6 +686,222 @@ def _save_clarification(
     ))
 
 
+# 健康画像展示
+ACTIVITY_LEVEL_LABELS = {
+
+    ActivityLevel.SEDENTARY: "久坐",
+
+    ActivityLevel.LIGHT: "轻度活动",
+
+    ActivityLevel.MODERATE: "中度活动",
+
+    ActivityLevel.ACTIVE: "活跃",
+
+    ActivityLevel.VERY_ACTIVE: "非常活跃",
+}
+
+
+def _escape_profile_text(
+    value: str | None,
+) -> str:
+
+    if value is None or not value.strip():
+
+        return "未填写"
+
+    # 消除用户数据中的多行Markdown结构
+    text = " ".join(value.split())
+
+    # 保留可读文本，不让用户输入形成 HTML 标签或 Markdown 图片。
+    entities = {"<": "&lt;", ">": "&gt;"}
+    return "".join(
+        entities.get(char, "\\" + char) if char in string.punctuation else char
+        for char in text
+    )
+
+
+def format_health_profile(
+    profile: HealthProfileResponse,
+) -> str:
+
+    # 1. 出生年份
+    birth_year = (
+
+        str(profile.birth_year)
+
+        if profile.birth_year is not None
+
+        else "未填写"
+    )
+
+    # 2. 身高
+    height = (
+
+        f"{profile.height_cm:g} cm"
+
+        if profile.height_cm is not None
+
+        else "未填写"
+    )
+
+    # 3. 活动水平
+    activity_level = ACTIVITY_LEVEL_LABELS.get(
+
+        profile.activity_level,
+
+        "未填写",
+    )
+
+    # 4. 作息信息
+    sleep_schedule = _escape_profile_text(
+        profile.sleep_schedule
+    )
+
+    # 5. 健康备注
+    health_notes = _escape_profile_text(
+        profile.health_notes
+    )
+
+    # 6. 时区
+    timezone = _escape_profile_text(
+        profile.timezone
+    )
+
+    # 7. 构造固定格式回复
+    return (
+
+        "### 你的健康画像\n\n"
+
+        f"- 出生年份：{birth_year}\n"
+
+        f"- 身高：{height}\n"
+
+        f"- 活动水平：{activity_level}\n"
+
+        f"- 作息习惯：{sleep_schedule}\n"
+
+        f"- 健康备注：{health_notes}\n"
+
+        f"- 所在时区：{timezone}\n\n"
+
+        "以上信息来自你当前保存的健康画像，"
+        "如有变化，可以前往健康画像页面更新。"
+    )
+
+
+# 健康画像查询业务
+def run_query_profile(
+
+    user_text: str,
+
+    *,
+
+    business_context: BusinessRequestContext | None = None,
+
+) -> RuntimeResult:
+    """
+    查询当前委托用户的健康画像。
+
+    由Runtime确定性执行，
+    不需要调用Health Agent。
+    """
+
+    # 1. 检查可信业务上下文
+    if business_context is None:
+
+        return review(
+            "当前健康画像查询服务暂时不可用。"
+        )
+
+    try:
+
+        # 2. 查询Java业务服务
+        profile = business_context.get_health_profile()
+
+        # 3. 生成确定性回复
+        answer = format_health_profile(profile)
+
+        # 4. 执行输出安全审查
+        require_output_pass(
+            user_text,
+            answer,
+        )
+
+        # 5. 返回业务结果
+        return RuntimeResult(
+
+            status="READY",
+
+            data=answer,
+        )
+
+    # 尚未建立健康画像
+    except JavaBusinessNotFoundError:
+
+        return review(
+            "你还没有建立健康画像，"
+            "请先前往健康画像页面填写相关信息。"
+        )
+
+    # 服务认证失败或权限不足
+    except (
+        JavaBusinessAuthenticationError,
+        JavaBusinessAccessDeniedError,
+    ):
+
+        return review(
+            "当前无法获取你的健康画像授权，"
+            "请确认登录状态后重新尝试。"
+        )
+
+    # Java或网络服务不可用
+    except JavaBusinessUnavailableError:
+
+        return review(
+            "健康画像服务暂时不可用，请稍后重试。"
+        )
+
+    # Java返回数据不符合业务契约
+    except JavaBusinessResponseError:
+
+        return review(
+            "暂时无法读取有效的健康画像信息。"
+        )
+
+    # 输出安全审查未通过
+    except SafetyGuardException as exc:
+
+        return handle_safety_exception(exc)
+
+    # 安全服务不可用
+    except SafetyServiceException as exc:
+
+        return handle_safety_service_exception(exc)
+
+    # 其他已知业务客户端异常
+    except JavaBusinessClientError as exc:
+
+        logger.warning(
+            "健康画像查询失败：%s",
+            type(exc).__name__,
+        )
+
+        return review(
+            "健康画像查询失败，请稍后重试。"
+        )
+
+    # 未知异常
+    except Exception as exc:
+
+        logger.warning(
+            "健康画像业务执行异常：%s",
+            type(exc).__name__,
+        )
+
+        return review(
+            "当前健康画像查询暂时无法完成。"
+        )
+
 def run_request(
     user_text: str,
     *,
@@ -675,6 +910,7 @@ def run_request(
     health_agent=None,
     weekly_plan_agent=None,
     registry: SafeCheckpointRegistry | None = None,
+    business_context: BusinessRequestContext | None = None,
 ) -> RuntimeResult:
     """串行处理同一会话：安全历史、分类、路由、执行和安全指针提交。"""
     has_thread = thread_id is not None
@@ -694,7 +930,12 @@ def run_request(
                 plan_request=plan_request,
                 health_agent=health_agent,
                 weekly_plan_agent=weekly_plan_agent,
-                registry=registry if registry is not None else safe_checkpoint_registry,
+                registry=(
+                    registry
+                    if registry is not None
+                    else safe_checkpoint_registry
+                ),
+                business_context=business_context,
             )
     except SafetyGuardException as exc:
         result = handle_safety_exception(exc)
@@ -715,6 +956,7 @@ def _run_request_locked(
     plan_request: WeeklyPlanRequest | dict | None = None,
     health_agent=None,
     weekly_plan_agent=None,
+    business_context: BusinessRequestContext | None = None,
 ) -> RuntimeResult:
     """
     HealthPilot AI 统一业务入口。
@@ -964,17 +1206,30 @@ def _run_request_locked(
             route=route,
         )
 
-    # 8. 暂未接入的业务
+    # 8. 查询健康画像
+
+    if target == RouteTarget.QUERY_PROFILE:
+        result = run_query_profile(
+
+            user_text,
+
+            business_context=business_context,
+        )
+
+        return replace(
+
+            result,
+
+            route=route,
+        )
+
+    # 9. 暂未接入的业务
 
     if target in {
         RouteTarget.QUERY_PLAN,
-        RouteTarget.QUERY_PROFILE,
         RouteTarget.UPDATE_HEALTH_INFO,
         RouteTarget.WEEKLY_REVIEW,
     }:
-
-        # 后续接入 Java API 和业务 Tools
-        # 目前不伪造查询结果，也不直接修改数据库
         return RuntimeResult(
             status="REVIEW",
             messages=[

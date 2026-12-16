@@ -23,6 +23,10 @@ from app.infrastructure.redis_client import (
     close_redis,
 )
 
+from app.infrastructure.java_business_client import (
+    JavaBusinessClient,
+)
+
 logger = logging.getLogger(__name__)
 
 # 1. FastAPI应用生命周期
@@ -49,6 +53,9 @@ async def lifespan(app: FastAPI):
     # 保存原始线程池容量
     original_tokens = limiter.total_tokens
 
+    # Java业务HTTP客户端
+    java_client: JavaBusinessClient | None = None
+
     try:
 
         # 设置线程池容量
@@ -69,6 +76,15 @@ async def lifespan(app: FastAPI):
 
         logger.info(
             "服务JWT RSA公钥加载成功"
+        )
+        # 创建Java业务HTTP客户端
+        java_client = JavaBusinessClient()
+
+        # 保存到FastAPI应用状态
+        app.state.java_business_client = java_client
+
+        logger.info(
+            "Java业务HTTP客户端初始化成功"
         )
 
         # 检查Redis服务
@@ -98,19 +114,30 @@ async def lifespan(app: FastAPI):
         yield
 
     finally:
-
         try:
-
-            # 释放Redis连接资源
             with CancelScope(shield=True):
+                try:
+                    # 释放Java HTTP连接池
+                    if java_client is not None:
+                        try:
+                            await to_thread.run_sync(
+                                java_client.close
+                            )
+                            logger.info(
+                                "Java HTTP连接资源已释放"
+                            )
+                        finally:
+                            app.state.java_business_client = None
+                finally:
 
-                await to_thread.run_sync(
-                    close_redis
-                )
+                    # 释放Redis连接资源
+                    await to_thread.run_sync(
+                        close_redis
+                    )
 
-            logger.info(
-                "Redis 连接资源已释放"
-            )
+                    logger.info(
+                        "Redis 连接资源已释放"
+                    )
 
         finally:
 

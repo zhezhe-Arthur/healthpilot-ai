@@ -1,5 +1,13 @@
 
 spring:
+  data:
+    redis:
+      url: ${REDIS_URL:redis://127.0.0.1:6379/0}
+      connect-timeout: 3s
+      timeout: 3s
+      repositories:
+        enabled: false
+
   application:
     name: healthpilot-server
 
@@ -62,3 +70,37 @@ agent:
   connect-timeout-seconds: 3
   # 等待Agent响应的超时时间
   read-timeout-seconds: 180
+
+# Python -> Java 入站服务 JWT 配置
+inbound-service-jwt:
+  public-key-path: ${INBOUND_SERVICE_JWT_PUBLIC_KEY_PATH:D:/AI/healthpilot-secrets/python-service-public.pem}
+
+  issuer: healthpilot-agent
+
+  audience: healthpilot-java-internal
+
+  subject: healthpilot-agent
+
+  max-ttl-seconds: 30
+
+  leeway-seconds: 3
+
+# Java 用户委托授权 JWT
+delegation-jwt:
+  private-key-path: ${SERVICE_JWT_PRIVATE_KEY_PATH:D:/AI/healthpilot-secrets/java-service-private.pem}
+
+  public-key-path: ${DELEGATION_JWT_PUBLIC_KEY_PATH:D:/AI/healthpilot-secrets/java-service-public.pem}
+
+  issuer: healthpilot-java
+
+  audience: healthpilot-java-delegation
+
+  delegate: healthpilot-agent
+
+  expiration-seconds: 180
+
+  leeway-seconds: 3
+
+# Java 内部服务JWT防重放配置
+service-replay:
+  key-prefix: healthpilot:v1:security:java-inbound-replay

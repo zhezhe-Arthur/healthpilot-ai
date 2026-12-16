@@ -1,5 +1,6 @@
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.infrastructure.rate_limiter import (
@@ -128,6 +129,20 @@ async def thread_ownership_unavailable_handler(
         },
     )
 
+async def request_validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """只返回已知字段位置。默认的 input、额外字段名和校验上下文都可能包含敏感值。"""
+    detail = []
+    for error in exc.errors():
+        loc = error.get("loc", ())
+        field = loc[1] if len(loc) > 1 and loc[1] in ("message", "thread_id") else None
+        detail.append({
+            "loc": ["body", field] if field else ["body"],
+            "type": error["type"],
+            "msg": "请求参数不合法",
+        })
+    return JSONResponse(status_code=422, content={"detail": detail})
+
+
 # 7. 统一注册全局异常处理器
 def register_exception_handlers(
     app: FastAPI,
@@ -137,6 +152,8 @@ def register_exception_handlers(
 
     应在FastAPI应用创建阶段调用。
     """
+
+    app.add_exception_handler(RequestValidationError, request_validation_handler)
 
     # 请求限流
     app.add_exception_handler(

@@ -32,6 +32,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class AgentControllerTest {
 
+    private static final String SESSION_ID =
+            "22222222-2222-4222-8222-222222222222";
+
     private MockMvc mockMvc;
 
     private AgentService agentService;
@@ -57,7 +60,7 @@ class AgentControllerTest {
                 new AuthenticatedUser(
                         10086L,
                         "test@example.com",
-                        "test-session"
+                        SESSION_ID
                 );
 
         // 注入Spring Security认证上下文
@@ -101,6 +104,7 @@ class AgentControllerTest {
 
         when(agentService.chat(
                 eq(10086L),
+                eq(SESSION_ID),
                 any(ChatRequest.class)
         )).thenReturn(
 
@@ -143,9 +147,10 @@ class AgentControllerTest {
                                 .value(THREAD_ID)
                 );
 
-        // 确认使用认证上下文中的用户ID
+        // 确认使用认证上下文中的用户ID和登录会话ID
         verify(agentService).chat(
                 eq(10086L),
+                eq(SESSION_ID),
                 any(ChatRequest.class)
         );
     }
@@ -204,6 +209,7 @@ class AgentControllerTest {
 
         when(agentService.chat(
                 anyLong(),
+                eq(SESSION_ID),
                 any(ChatRequest.class)
         )).thenThrow(
 
@@ -239,6 +245,7 @@ class AgentControllerTest {
 
         when(agentService.chat(
                 anyLong(),
+                eq(SESSION_ID),
                 any(ChatRequest.class)
         )).thenThrow(
 
@@ -274,6 +281,7 @@ class AgentControllerTest {
 
         when(agentService.chat(
                 anyLong(),
+                eq(SESSION_ID),
                 any(ChatRequest.class)
         )).thenThrow(
 
@@ -313,6 +321,7 @@ class AgentControllerTest {
 
         when(agentService.chat(
                 anyLong(),
+                eq(SESSION_ID),
                 any(ChatRequest.class)
         )).thenThrow(
 

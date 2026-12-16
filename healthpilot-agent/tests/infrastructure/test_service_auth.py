@@ -857,7 +857,7 @@ def chat_security_mocks(monkeypatch):
     # 4. 模拟Runtime
     # ======================================
 
-    def fake_runtime(message, *, thread_id):
+    def fake_runtime(message, *, thread_id, business_context):
 
         return RuntimeResult(
             status="READY",
@@ -1217,6 +1217,47 @@ def test_health_without_service_jwt(
     )
 
     assert response.status_code == 200
+
+@pytest.mark.parametrize("invalid", [None, 1, [], "bad", "a.b.c.d", "a.b.!", "x" * 8200])
+def test_explicit_bad_delegation(issue_token, invalid):
+    with pytest.raises(auth.ServiceAuthenticationError):
+        auth.authenticate_service_jwt(issue_token({"delegation_token": invalid}))
+
+
+def signed_grant(rsa_keys, subject):
+    now = int(datetime.now(timezone.utc).timestamp())
+    return jwt.encode({
+        "iss": "healthpilot-java", "aud": ["healthpilot-java-delegation"],
+        "sub": subject, "sid": str(uuid4()), "token_type": "delegation",
+        "delegate": "healthpilot-agent", "scope": "health-profile:read",
+        "iat": now, "exp": now + 180, "jti": str(uuid4()),
+    }, rsa_keys[0], algorithm="RS256")
+
+
+def test_signed_outer_must_match_delegated_user(issue_token, rsa_keys):
+    token = issue_token({"delegation_token": signed_grant(rsa_keys, "10087")})
+    with pytest.raises(auth.ServiceAuthenticationError):
+        auth.authenticate_service_jwt(token)
+
+
+def test_delegation_is_bound_to_signed_payload_and_hidden(issue_token, rsa_keys):
+    import base64
+    import json
+
+    delegation = signed_grant(rsa_keys, "10086")
+    token = issue_token({"delegation_token": delegation})
+    ctx = auth.authenticate_service_jwt(token)
+    assert ctx.delegation_token == delegation and delegation not in repr(ctx)
+    with pytest.raises(FrozenInstanceError):
+        ctx.delegation_token = "other.test.only"
+    header, payload, signature = token.split(".")
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=="))
+    claims["delegation_token"] = "other.test.only"
+    changed = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    with pytest.raises(auth.ServiceAuthenticationError):
+        auth.authenticate_service_jwt(f"{header}.{changed}.{signature}")
+    assert auth.authenticate_service_jwt(issue_token()).delegation_token is None
+
 
 def test_exception_handlers_registered():
 

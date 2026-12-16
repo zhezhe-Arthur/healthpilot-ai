@@ -2,7 +2,11 @@ from fastapi import (
     APIRouter,
     HTTPException,
     Depends,
+    Request,
 )
+
+from app.runtime_context import BusinessRequestContext
+
 
 from typing import Annotated
 
@@ -113,6 +117,7 @@ def to_chat_response(
 
 def chat(
     request: ChatRequest,
+    http_request: Request,
     context: Annotated[
         AuthenticatedContext,
         Depends(require_chat_access),
@@ -127,24 +132,28 @@ def chat(
         thread_id=request.thread_id,
     )
     try:
-        # 2. 执行Runtime
-        result = run_request(
-            request.message,
-            # 只传入已经授权的会话ID
-            thread_id=thread_id,
+        # 2. 获取应用级共享Java业务客户端
+        java_client = getattr(
+            http_request.app.state,
+            "java_business_client",
+            None,
         )
-        # 防止内部错误导致返回其他会话ID
-        if result.thread_id != thread_id:
+        # 3. 构造本次请求独立的业务上下文
+        business_context = None
 
-            raise RuntimeError(
-                "Runtime返回了非预期会话ID"
+        if java_client is not None:
+            business_context = BusinessRequestContext(
+                auth_context=context,
+                java_client=java_client,
             )
 
-        # 3. 转换响应结构
-        response = to_chat_response(
-            result
+        # 4. 执行Runtime
+        result = run_request(
+            request.message,
+            thread_id=thread_id,
+            business_context=business_context,
         )
-        return response
+        return to_chat_response(result)
     except Exception as exc:
         logger.error(
             "Chat API 执行异常：%s",

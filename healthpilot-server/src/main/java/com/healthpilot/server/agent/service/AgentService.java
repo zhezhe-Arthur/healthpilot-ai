@@ -31,6 +31,7 @@ public class AgentService {
      */
     public ChatResponse chat(
             Long userId,
+            String sessionId,
             ChatRequest request
     ) {
 
@@ -41,7 +42,7 @@ public class AgentService {
         String threadId =
                 request.threadId();
 
-        // 2. 清理会话ID首尾空格
+        // 2. 仅清理 Agent 对话 ID 的首尾空格
         if (threadId != null) {
 
             threadId = threadId.strip();
@@ -51,6 +52,7 @@ public class AgentService {
         AgentChatResponse response =
                 agentClient.chat(
                         userId,
+                        sessionId,
                         message,
                         threadId
                 );

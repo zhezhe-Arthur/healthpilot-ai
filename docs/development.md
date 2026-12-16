@@ -1,6 +1,6 @@
 # HealthPilot AI 开发手册
 
-> 版本：v1.12 · 2026-12-11
+> v1.14 · 2026-12-16
 > 范围：第一章 Server（Java 服务）；第二章 Docker（WSL2、Docker Desktop、OpenSandbox）；第三章 HealthPilot-agent（Python AI 服务）；第四章 HealthPilot-web（React 用户端）
 > 本手册记录**项目开发架构、设计约束、实现状态及技术原理**。日常启动与故障处理见《HealthPilot AI 运行手册》。
 
@@ -129,13 +129,34 @@ mvn package
 
 ### 1.7 Java 与 Python Agent 的边界
 
-基础聊天已完成RS256服务认证和真实HTTP联调（2026-12-10，见3.14节）；以下授权健康数据与计划保存仍为下一阶段业务方案，不能从聊天成功推断已完成。
+基础聊天于 2026-12-10 完成 RS256 服务认证和真实 HTTP 联调（见 3.14 节）。2026-12-16 新增当前用户画像只读查询，见 1.8、1.9 节。下列目标、反馈和计划保存仍需分阶段接入。
 
 - Java 查询并整理授权用户的健康画像、目标、每周反馈，把必要数据传给 Agent 服务。
 - Python Runtime 分别调用 Health Agent 与 Weekly Plan Agent，按需读取六个 Skills；具体边界见第三章。
 - 计划 Agent 输出按 Pydantic 约束的内部七天计划，Runtime 校验后显式转换为 Java 草稿 DTO；授权业务数据工具仍待接入。
 - Java 再次校验输出字段、权限及业务规则，保存为 `DRAFT`；用户确认后才进入 `CONFIRMED`。
 - Guardrails 覆盖输入检查、高风险健康建议控制、可用工具限制、输出结构校验。OpenSandbox 仅在确有隔离执行需求时使用，不能直接挂载数据库凭据。
+
+### 1.8 委托授权与登录会话绑定（2026-12-16）
+
+Java 端已实现委托签发和内部请求认证。浏览器仍只提交消息和可选的 `threadId`。登录会话可包含多个对话，撤销登录会话会影响该会话下所有委托的后续认证。
+
+1. `AgentController` 从 Spring Security 的 `AuthenticatedUser` 获取用户 ID 和登录会话 ID，经 `AgentService` 显式传给 `AgentClient`。客户端逐次签发委托 JWT，将其放入外层服务 JWT 的 `delegation_token`，不写入聊天请求体。
+2. 委托 JWT 的 `sub` 标识用户，`sid` 绑定登录会话，签发和验签都要求标准小写 UUID4。当前授权对象为 `healthpilot-agent`，范围为 `health-profile:read`，有效期 180 秒。旧版缺少 `sid` 的委托无法通过校验。
+3. Python 回调 Java 时，`InternalServiceAuthenticator` 验证服务 JWT、委托摘要绑定、委托 JWT 和服务身份匹配关系。随后调用 `SessionService.isSessionActive(sid, userId)`，实时查询 MySQL 的 `auth_sessions`，核对归属、撤销状态和有效期。
+4. 会话有效后，Redis 原子消费本次回调的服务 JWT `jti`。在创建认证上下文前再次检查两份凭证的到期时间，此时不再使用 3 秒时钟容差。登录会话检查之后发生的退出不会自动取消已在执行的请求。
+
+本节初次实现时仅通过 Java 主源码和测试源码隔离编译，当时所有内部路径均为 `denyAll()`。同日后续实现及验收结果见下节。
+
+### 1.9 双向服务认证与当前用户健康画像（2026-12-16）
+
+当前仅放行具有 `health-profile:read` 权限的内部 `GET /internal/api/v1/health-profile`。Spring Security 按路径分离用户和服务过滤链。内部控制器从认证上下文获取用户 ID，响应禁止缓存。浏览器始终通过 Java 的 `POST /api/v1/agent/chat` 发起聊天。
+
+1. Python 验证 Java 外层 JWT。携带委托时，再用同一 Java 公钥验证内层 RS256 签名、签发方、接收方、授权服务和用户一致性。旧式服务 JWT 可用于原有聊天，无法授权反向查询。通过防重放、限流和会话归属检查后，API 才组装本次请求的 `BusinessRequestContext`。
+2. Runtime 在会话锁内先审查输入。仅 `QUERY_PROFILE` 调用共享 `JavaBusinessClient` 的固定只读方法。每次回调独立签发 Python 服务 JWT，凭证摘要绑定本次委托，HTTP 请求头按次构造。Java 继续执行 1.8 节的会话撤销、防重放和到期检查。
+3. Python 校验画像 DTO，按固定模板转义用户输入并审查输出。成功返回 `READY` 和 Markdown 字符串。未建画像时提示补充资料，依赖异常时返回 `REVIEW`，拒绝或待审结果不携带业务数据。查询不调用 Health Agent，不推进 Checkpoint，不把委托放入模型或记忆。配置远程安全审查时，输出审查仍可能把画像正文发送到远程服务。
+
+全量回归通过 Java 202 项、Python 离线 1040 项和 Redis 37 项、React 63 项。真实模型单独限额 6 次。测试隔离、故障注入、验证范围及剩余风险见[双向认证验收报告](reports/bidirectional-service-auth-acceptance-2026-12-16.md)。本轮没有开发 Agent Tools、HITL、SSE 或长期记忆。
 
 ---
 
@@ -636,3 +657,7 @@ Access / Refresh Token 仅在内存；刷新网页需要重新登录。并行 40
 用户在上述验收结束后明确要求提交，并将手动测试流程生成到 `D:\AI\healthpilot-ai-study`。新增 [顺序操作流程](testing/手动测试流程-2026-12-11.md)，分为 20 步，覆盖注册登录、画像冲突、目标、周评估、固定计划夹具与旧版本确认、A/B 隔离、聊天及页面检查；与 50 项边界手册互相补充。
 
 工程内版本为维护源，study 目录导出为 `HealthPilot AI 手动业务测试流程.md`，链接指向本地工程中的完整手册与验收报告。此轮仅整理交付和提交已有验收成果，没有新增模型调用或重新宣称全量验收。提交限源码、测试、脚本及相关文档；保留 run.md 本地忽略规则与用户产生的编译产物改动，不自动推送。
+
+### 4.7 本机手动测试账号（2026-12-15）
+
+本机开发库 `healthpilot_db.users` 已通过 Java 注册服务创建三个普通账号。A 用于业务主流程，B 用于用户隔离，C 备用。创建时未填充健康资料。使用本机临时 Java 实例逐个验证了登录、受保护的目标列表读取、无画像状态、退出和旧凭证失效。详见 [手动测试流程](testing/手动测试流程-2026-12-11.md)。账号只存在于本机开发库，项目启动和数据库迁移不会自动创建它们。本次未验证前端或模型。

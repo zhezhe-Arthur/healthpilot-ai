@@ -7,6 +7,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
 
@@ -29,9 +30,22 @@ public class AgentClientConfig {
             long readTimeoutSeconds
     ) {
 
+        URI origin = URI.create(baseUrl);
+        String host = origin.getHost();
+        boolean loopback = "localhost".equalsIgnoreCase(host)
+                || "127.0.0.1".equals(host) || "[::1]".equals(host);
+        boolean secure = "https".equalsIgnoreCase(origin.getScheme())
+                || (loopback && "http".equalsIgnoreCase(origin.getScheme()));
+        if (host == null || !secure || origin.getUserInfo() != null || origin.getQuery() != null
+                || origin.getFragment() != null || origin.getPort() == 0 || origin.getPort() > 65535
+                || (!origin.getRawPath().isEmpty() && !"/".equals(origin.getRawPath()))) {
+            throw new IllegalArgumentException("Agent服务地址不合法，非本机服务必须使用HTTPS");
+        }
+
         // 1. 配置JDK底层HTTP客户端
         HttpClient httpClient = HttpClient
                 .newBuilder()
+                .proxy(HttpClient.Builder.NO_PROXY)
                 // 避免与Uvicorn产生HTTP/2升级兼容问题
                 .version(HttpClient.Version.HTTP_1_1)
                 // 建立连接的超时时间

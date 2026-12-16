@@ -17,7 +17,11 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.ResourceAccessException;
 
+import com.healthpilot.server.auth.security.service.DelegationJwtService;
+
 import java.util.Set;
+
+
 
 /**
  * Java调用Python Agent的统一客户端。
@@ -32,17 +36,24 @@ public class AgentClient {
 
     private final ServiceJwtIssuer serviceJwtIssuer;
 
+    private final DelegationJwtService delegationJwtService;
+
+
     public AgentClient(
 
             @Qualifier("agentRestClient")
             RestClient restClient,
 
-            ServiceJwtIssuer serviceJwtIssuer
+            ServiceJwtIssuer serviceJwtIssuer,
+
+            DelegationJwtService delegationJwtService
     ) {
 
         this.restClient = restClient;
 
         this.serviceJwtIssuer = serviceJwtIssuer;
+
+        this.delegationJwtService = delegationJwtService;
     }
 
     /**
@@ -50,6 +61,7 @@ public class AgentClient {
      */
     public AgentChatResponse chat(
             Long userId,
+            String sessionId,
             String message,
             String threadId
     ) {
@@ -59,6 +71,17 @@ public class AgentClient {
 
             throw new IllegalArgumentException(
                     "用户ID不合法"
+            );
+        }
+
+        if (sessionId == null
+                || !sessionId.matches(
+                        "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-"
+                        + "[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+                )) {
+
+            throw new IllegalArgumentException(
+                    "用户登录会话ID不合法"
             );
         }
 
@@ -88,10 +111,12 @@ public class AgentClient {
                         threadId
                 );
 
-        // 3. 每次请求独立签发服务JWT
+        // 3. 每次请求独立签发绑定登录会话的委托凭证和外层服务JWT
+        String delegationToken =
+                delegationJwtService.issue(userId, sessionId);
 
         String token =
-                serviceJwtIssuer.issue(userId);
+                serviceJwtIssuer.issue(userId, delegationToken);
 
         try {
             // 4. 执行HTTP请求

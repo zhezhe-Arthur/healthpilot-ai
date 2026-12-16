@@ -33,7 +33,8 @@ def security_chain(monkeypatch, redis_case):
         def get(self, key):
             return redis_case.client.get(key)
     monkeypatch.setattr(ownership, "get_redis_client", OwnerRedis)
-    execute = Mock(side_effect=lambda message, *, thread_id: RuntimeResult(status="READY", thread_id=thread_id, data=message))
+    execute = Mock(side_effect=lambda message, *, thread_id, business_context: RuntimeResult(
+        status="READY", thread_id=thread_id, data=message))
     monkeypatch.setattr(chat, "run_request", execute)
     client = TestClient(main.create_app())  # 生命周期由独立用例验证
     def token(user=10086, **overrides):

@@ -260,6 +260,7 @@ def test_api_rate_limit_allowed(
         runtime_mock.assert_called_once_with(
             "你好",
             thread_id=TEST_THREAD,
+            business_context=None,
         )
 
     finally:

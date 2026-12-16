@@ -15,8 +15,57 @@ class Settings(BaseSettings):
     deepseek_api_key: str = ""
     deepseek_model: str = "deepseek-flash"
 
-    # Java 后端地址
-    java_server_url: str = "http://localhost:8080"
+
+     # Java业务服务配置
+
+    java_server_url: str = Field(
+        default="http://127.0.0.1:8080",
+        min_length=1,
+    )
+
+    # HTTP连接池
+    java_http_max_connections: int = Field(
+        default=20,
+        ge=1,
+        le=500,
+    )
+
+    java_http_max_keepalive_connections: int = Field(
+        default=10,
+        ge=0,
+        le=500,
+    )
+
+    java_http_keepalive_expiry: float = Field(
+        default=30.0,
+        gt=0,
+        le=300,
+    )
+
+    # HTTP超时
+    java_http_connect_timeout: float = Field(
+        default=3.0,
+        gt=0,
+        le=60,
+    )
+
+    java_http_read_timeout: float = Field(
+        default=10.0,
+        gt=0,
+        le=120,
+    )
+
+    java_http_write_timeout: float = Field(
+        default=3.0,
+        gt=0,
+        le=60,
+    )
+
+    java_http_pool_timeout: float = Field(
+        default=2.0,
+        gt=0,
+        le=60,
+    )
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -185,6 +234,32 @@ class Settings(BaseSettings):
         default=3,
         ge=0,
         le=10,
+    )
+
+    # 与 Java delegation-jwt.audience 一致
+    delegation_jwt_audience: str = Field(default="healthpilot-java-delegation", min_length=1)
+
+    # Python -> Java 出站服务 JWT 配置
+    # RSA 私钥文件路径
+    outbound_service_jwt_private_key_path: str = Field(
+        default="D:/AI/healthpilot-secrets/python-service-private.pem",
+        min_length=1,
+    )
+    # JWT 签发方
+    outbound_service_jwt_issuer: str = Field(
+        default="healthpilot-agent",
+        min_length=1,
+    )
+    # JWT 接收方
+    outbound_service_jwt_audience: str = Field(
+        default="healthpilot-java-internal",
+        min_length=1,
+    )
+    # JWT 有效期
+    outbound_service_jwt_expiration_seconds: int = Field(
+        default=30,
+        ge=1,
+        le=60,
     )
 
 

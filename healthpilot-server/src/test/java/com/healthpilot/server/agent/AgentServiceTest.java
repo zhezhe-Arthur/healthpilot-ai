@@ -19,6 +19,9 @@ import static org.mockito.Mockito.*;
 
 class AgentServiceTest {
 
+    private static final String SESSION_ID =
+            "22222222-2222-4222-8222-222222222222";
+
     private AgentClient agentClient;
 
     private AgentService agentService;
@@ -44,6 +47,7 @@ class AgentServiceTest {
 
         when(agentClient.chat(
                 10086L,
+                SESSION_ID,
                 "你好",
                 null
         )).thenReturn(
@@ -62,6 +66,7 @@ class AgentServiceTest {
         ChatResponse response =
                 agentService.chat(
                         10086L,
+                        SESSION_ID,
                         new ChatRequest(" 你好 ", null)
                 );
 
@@ -73,6 +78,7 @@ class AgentServiceTest {
 
         verify(agentClient).chat(
                 10086L,
+                SESSION_ID,
                 "你好",
                 null
         );
@@ -84,6 +90,7 @@ class AgentServiceTest {
 
         when(agentClient.chat(
                 10086L,
+                SESSION_ID,
                 "继续",
                 THREAD_ID
         )).thenReturn(
@@ -102,6 +109,7 @@ class AgentServiceTest {
         ChatResponse response =
                 agentService.chat(
                         10086L,
+                        SESSION_ID,
                         new ChatRequest("继续", THREAD_ID)
                 );
 
@@ -109,6 +117,7 @@ class AgentServiceTest {
 
         verify(agentClient).chat(
                 10086L,
+                SESSION_ID,
                 "继续",
                 THREAD_ID
         );
@@ -120,6 +129,7 @@ class AgentServiceTest {
 
         when(agentClient.chat(
                 10086L,
+                SESSION_ID,
                 "生成计划",
                 null
         )).thenReturn(
@@ -138,6 +148,7 @@ class AgentServiceTest {
         ChatResponse response =
                 agentService.chat(
                         10086L,
+                        SESSION_ID,
                         new ChatRequest("生成计划", null)
                 );
 
@@ -161,6 +172,7 @@ class AgentServiceTest {
 
         when(agentClient.chat(
                 10086L,
+                SESSION_ID,
                 "测试",
                 null
         )).thenReturn(
@@ -179,6 +191,7 @@ class AgentServiceTest {
         ChatResponse response =
                 agentService.chat(
                         10086L,
+                        SESSION_ID,
                         new ChatRequest("测试", null)
                 );
 
@@ -206,6 +219,7 @@ class AgentServiceTest {
 
         when(agentClient.chat(
                 10086L,
+                SESSION_ID,
                 "你好",
                 null
         )).thenThrow(failure);
@@ -215,6 +229,7 @@ class AgentServiceTest {
                         AgentClientException.class,
                         () -> agentService.chat(
                                 10086L,
+                                SESSION_ID,
                                 new ChatRequest("你好", null)
                         )
                 );

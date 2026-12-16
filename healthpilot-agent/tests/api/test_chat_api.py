@@ -10,6 +10,8 @@ from tests.shared.api_fixtures import authenticated_test_app as create_app, owne
 from app.api import chat as chat_api
 
 from app.runtime import RuntimeResult
+from app.runtime_context import BusinessRequestContext
+from app.infrastructure.service_auth import AuthenticatedContext
 
 from app.intent.router import route_intent
 
@@ -97,6 +99,10 @@ def test_chat_success(client, monkeypatch):
     mock_runtime.assert_called_once_with(
         "Redis是什么？",
         thread_id="11111111-1111-4111-8111-111111111111",
+        business_context=BusinessRequestContext(
+            AuthenticatedContext("test-java", 10086, "test-jti", 0, 30),
+            client.app.state.java_business_client,
+        ),
     )
 
     print("\nHTTP接口响应：", payload)
@@ -139,6 +145,10 @@ def test_existing_thread(client, monkeypatch):
     mock_runtime.assert_called_once_with(
         "继续之前的咨询",
         thread_id="11111111-1111-4111-8111-111111111111",
+        business_context=BusinessRequestContext(
+            AuthenticatedContext("test-java", 10086, "test-jti", 0, 30),
+            client.app.state.java_business_client,
+        ),
     )
 
 
@@ -410,6 +420,26 @@ def test_block_non_ready_data(
 # ==========================================
 # 9. OpenAPI 接口注册测试
 # ==========================================
+
+@pytest.mark.parametrize("field", ["userId", "sessionId", "delegation_token", "delegationToken"])
+def test_external_identity_cannot_be_submitted(client, monkeypatch, field):
+    run = Mock()
+    monkeypatch.setattr(chat_api, "run_request", run)
+    response = client.post(CHAT_URL, json={"message": "查看我的健康画像", field: "synthetic"})
+    assert response.status_code == 422
+    assert "synthetic" not in response.text
+    run.assert_not_called()
+
+
+def test_validation_does_not_echo_private_input(client, monkeypatch):
+    run = Mock()
+    monkeypatch.setattr(chat_api, "run_request", run)
+    response = client.post(CHAT_URL, json={"message": {"notes": "synthetic-private-note"}})
+    assert response.status_code == 422
+    assert "synthetic-private-note" not in response.text
+    assert "input" not in response.json()["detail"][0]
+    run.assert_not_called()
+
 
 def test_chat_openapi(client):
 

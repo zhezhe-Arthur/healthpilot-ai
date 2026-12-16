@@ -2,6 +2,7 @@
 package com.healthpilot.server.auth.security.service;
 
 import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.JwtBuilder;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -92,11 +93,57 @@ public class ServiceJwtIssuer {
     }
 
     /**
-     * 根据已经认证的用户ID签发服务JWT。
+     * 签发普通服务JWT。
+     *
+     * 不包含反向业务访问授权。
      */
     public String issue(Long userId) {
 
-        // 校验用户ID
+        return issueInternal(
+                userId,
+                null
+        );
+    }
+
+
+    /**
+     * 签发包含用户委托凭证的服务JWT。
+     */
+    public String issue(
+            Long userId,
+            String delegationToken
+    ) {
+
+        // 校验委托凭证基本格式
+        if (delegationToken == null
+                || delegationToken.length() > 8192
+                || !delegationToken.matches(
+                "[A-Za-z0-9_-]+\\."
+                        + "[A-Za-z0-9_-]+\\."
+                        + "[A-Za-z0-9_-]+"
+        )) {
+
+            throw new IllegalArgumentException(
+                    "用户委托凭证格式不合法"
+            );
+        }
+
+        return issueInternal(
+                userId,
+                delegationToken
+        );
+    }
+
+
+    /**
+     * 服务JWT统一签发逻辑。
+     */
+    private String issueInternal(
+            Long userId,
+            String delegationToken
+    ) {
+
+        // 1. 校验用户身份
         if (userId == null || userId <= 0) {
 
             throw new IllegalArgumentException(
@@ -104,46 +151,55 @@ public class ServiceJwtIssuer {
             );
         }
 
+        // 2. 获取签发时间
         Instant now = Instant.now();
 
-        return Jwts.builder()
+        // 3. 构造JWT
+        JwtBuilder builder = Jwts.builder()
 
-                // JWT Header
                 .header()
                 .type("JWT")
                 .and()
 
-                // 用户ID
                 .subject(userId.toString())
 
-                // 签发方
                 .issuer(issuer)
 
-                // 接收方
                 .audience()
                 .add(audience)
                 .and()
 
-                // 服务令牌类型
                 .claim("token_type", "service")
 
-                // 签发时间
                 .issuedAt(Date.from(now))
 
-                // 过期时间
                 .expiration(
                         Date.from(
                                 now.plusSeconds(expirationSeconds)
                         )
                 )
 
-                // 令牌唯一标识
-                .id(UUID.randomUUID().toString())
+                .id(UUID.randomUUID().toString());
 
-                // 使用RSA私钥进行RS256签名
-                .signWith(signingKey, Jwts.SIG.RS256)
+        // 4. 添加用户委托凭证
+        if (delegationToken != null) {
 
-                // 生成完整JWT
+            builder.claim(
+                    "delegation_token",
+                    delegationToken
+            );
+        }
+
+        // 5. 使用Java私钥签名
+        return builder
+
+                .signWith(
+                        signingKey,
+                        Jwts.SIG.RS256
+                )
+
                 .compact();
     }
+
+
 }

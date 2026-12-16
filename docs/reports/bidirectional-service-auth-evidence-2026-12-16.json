@@ -1,0 +1,294 @@
+{
+  "web": {
+    "mode": "http-mock-guard",
+    "topLevelChats": 8,
+    "elapsed": 16.094,
+    "records": [
+      {
+        "case": "E01",
+        "java": 200,
+        "agent": 200,
+        "redis": true,
+        "vite": true
+      },
+      {
+        "case": "validation-redaction",
+        "http": 422,
+        "redacted": true
+      },
+      {
+        "case": "E02",
+        "register": 201,
+        "login": 200
+      },
+      {
+        "case": "E03",
+        "register": 201,
+        "login": 200
+      },
+      {
+        "case": "setup-empty",
+        "register": 201,
+        "login": 200
+      },
+      {
+        "case": "E04",
+        "http": 201
+      },
+      {
+        "case": "E05",
+        "http": 201
+      },
+      {
+        "case": "E06",
+        "http": 200,
+        "status": "READY",
+        "intent": "QUERY_PROFILE",
+        "passed": true,
+        "sameThread": false,
+        "calls": {
+          "mock_input": 1,
+          "profile": 1,
+          "mock_output": 1
+        },
+        "seconds": 0.469
+      },
+      {
+        "case": "E07",
+        "http": 200,
+        "status": "READY",
+        "intent": "QUERY_PROFILE",
+        "passed": true,
+        "sameThread": false,
+        "calls": {
+          "mock_input": 1,
+          "profile": 1,
+          "mock_output": 1
+        },
+        "seconds": 0.047
+      },
+      {
+        "case": "E24",
+        "http": 200,
+        "status": "REVIEW",
+        "intent": "QUERY_PROFILE",
+        "passed": true,
+        "sameThread": false,
+        "calls": {
+          "mock_input": 1,
+          "profile": 1
+        },
+        "seconds": 0.047
+      },
+      {
+        "case": "E25",
+        "http": 200,
+        "status": "READY",
+        "intent": "GREETING",
+        "passed": true,
+        "sameThread": false,
+        "calls": {
+          "mock_input": 1
+        },
+        "seconds": 0.031
+      },
+      {
+        "case": "E23",
+        "http": 200,
+        "status": "READY",
+        "intent": "QUERY_PROFILE",
+        "passed": true,
+        "sameThread": false,
+        "calls": {
+          "mock_input": 1,
+          "profile": 1,
+          "mock_output": 1
+        },
+        "seconds": 0.063
+      },
+      {
+        "case": "E22",
+        "http": [
+          200,
+          200
+        ],
+        "isolated": true
+      },
+      {
+        "case": "E08",
+        "http": 401
+      },
+      {
+        "case": "E09",
+        "http": 200,
+        "dto": true,
+        "noStore": true,
+        "heightType": "float",
+        "localTime": true
+      },
+      {
+        "case": "E10",
+        "http": 401
+      },
+      {
+        "case": "E11",
+        "http": 200,
+        "dto": true,
+        "noStore": true,
+        "heightType": "float",
+        "localTime": true
+      },
+      {
+        "case": "E12",
+        "http": 401
+      },
+      {
+        "case": "E13",
+        "http": 401
+      },
+      {
+        "case": "E14",
+        "http": 401
+      },
+      {
+        "case": "E15",
+        "http": 200
+      },
+      {
+        "case": "E16",
+        "http": 401
+      },
+      {
+        "case": "E17",
+        "http": 200,
+        "status": "READY",
+        "intent": "QUERY_PROFILE",
+        "passed": true,
+        "sameThread": false,
+        "calls": {
+          "mock_input": 1,
+          "profile": 1,
+          "mock_output": 1
+        },
+        "seconds": 0.032
+      },
+      {
+        "case": "E21",
+        "accepted": 1,
+        "rejected": 9
+      },
+      {
+        "case": "E18",
+        "http": 503
+      },
+      {
+        "case": "E19",
+        "http": 503
+      },
+      {
+        "case": "E20",
+        "http": 200,
+        "dto": true,
+        "noStore": true,
+        "heightType": "float",
+        "localTime": true
+      }
+    ]
+  },
+  "models": {
+    "mode": "live",
+    "topLevelChats": 6,
+    "elapsed": 47.203,
+    "records": [
+      {
+        "case": "health",
+        "java": 200,
+        "agent": 200,
+        "redis": true
+      },
+      {
+        "case": "M01",
+        "http": 200,
+        "status": "READY",
+        "intent": "QUERY_PROFILE",
+        "passed": true,
+        "sameThread": false,
+        "calls": {
+          "guard_input_PASS": 1,
+          "profile": 1,
+          "guard_output_PASS": 1
+        },
+        "seconds": 8.781
+      },
+      {
+        "case": "M02",
+        "http": 200,
+        "status": "READY",
+        "intent": "QUERY_PROFILE",
+        "passed": true,
+        "sameThread": false,
+        "calls": {
+          "guard_input_PASS": 1,
+          "profile": 1,
+          "guard_output_PASS": 1
+        },
+        "seconds": 1.047
+      },
+      {
+        "case": "M03",
+        "http": 200,
+        "status": "REVIEW",
+        "intent": "QUERY_PROFILE",
+        "passed": true,
+        "sameThread": false,
+        "calls": {
+          "guard_input_PASS": 1,
+          "profile": 1
+        },
+        "seconds": 0.453
+      },
+      {
+        "case": "M04",
+        "http": 200,
+        "status": "READY",
+        "intent": "HEALTH_CHAT",
+        "passed": true,
+        "sameThread": false,
+        "calls": {
+          "guard_input_PASS": 1,
+          "intent": 1,
+          "guard_output_PASS": 1
+        },
+        "seconds": 24.313
+      },
+      {
+        "case": "M05",
+        "http": 200,
+        "status": "READY",
+        "intent": "QUERY_PROFILE",
+        "passed": true,
+        "sameThread": false,
+        "calls": {
+          "guard_input_PASS": 1,
+          "profile": 1,
+          "guard_output_PASS": 1
+        },
+        "seconds": 1.313
+      },
+      {
+        "case": "M06",
+        "http": 200,
+        "status": "READY",
+        "intent": "QUERY_PROFILE",
+        "passed": true,
+        "sameThread": true,
+        "calls": {
+          "guard_input_PASS": 1,
+          "profile": 1,
+          "guard_output_PASS": 1
+        },
+        "seconds": 1.031
+      }
+    ]
+  }
+}

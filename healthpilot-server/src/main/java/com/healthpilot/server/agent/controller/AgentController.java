@@ -50,8 +50,9 @@ public class AgentController {
         ChatResponse response =
                 agentService.chat(
 
-                        // 用户ID必须来自认证上下文
+                        // 用户和登录会话均来自可信认证上下文
                         currentUser.id(),
+                        currentUser.sessionId(),
 
                         request
                 );
