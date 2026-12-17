@@ -6,7 +6,7 @@ from uuid import uuid4
 from typing import TypedDict
 from traceback import extract_tb
 
-from sqlalchemy import create_engine, text, URL, event
+from sqlalchemy import create_engine, text, URL
 
 from langgraph.checkpoint.mysql.pymysql import PyMySQLSaver
 from langgraph.graph import StateGraph, START, END
@@ -67,7 +67,7 @@ def create_pool(password):
         database=DATABASE,
     )
 
-    engine = create_engine(
+    return create_engine(
         url,
         isolation_level="AUTOCOMMIT",
         pool_pre_ping=True,
@@ -77,35 +77,6 @@ def create_pool(password):
             "charset": "utf8mb4",
         },
     )
-
-    # 每次从连接池获取连接时，统一排序规则
-    @event.listens_for(engine, "checkout")
-    def configure_connection(
-        dbapi_connection,
-        connection_record,
-        connection_proxy,
-    ):
-
-        with dbapi_connection.cursor() as cursor:
-
-            cursor.execute(
-                "SET NAMES utf8mb4 "
-                "COLLATE utf8mb4_unicode_ci"
-            )
-
-            cursor.execute(
-                "SELECT @@collation_connection"
-            )
-
-            collation = cursor.fetchone()[0]
-
-            if collation != "utf8mb4_unicode_ci":
-
-                raise RuntimeError(
-                    f"数据库连接排序规则设置失败：{collation}"
-                )
-
-    return engine
 
 
 # 6. 创建模拟 Agent
