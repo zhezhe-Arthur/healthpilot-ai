@@ -7,7 +7,10 @@ from app.memory.checkpointer import (
     build_thread_config,
 )
 
-
+from app.memory.safe_checkpoint_repository import (
+    SafeCheckpointRepository,
+    SafeCheckpointRecord,
+)
 
 # 1. 安全 Checkpoint 数据结构
 class SafeCheckpoint(BaseModel):
@@ -34,24 +37,46 @@ class SafeCheckpoint(BaseModel):
 # 2. 安全状态注册表
 class SafeCheckpointRegistry:
     """
-    保存每个会话最后一个已确认安全的 Checkpoint。
+    管理每个会话最后一次通过安全审查的 Checkpoint。
 
-    当前使用进程内存实现。
+    支持：
+        1. MySQL 持久化存储。
+        2. 单元测试内存存储。
 
-    后续可以替换为数据库持久化实现。
+    只有可信业务层才能提交安全状态。
     """
 
-    def __init__(self):
-        # 澄清问答不是 Agent State，不登记为安全 Checkpoint。
-        self.clarifications = ClarificationStore()
-        # key：thread_id
-        # value：最后一个安全 Checkpoint
+    def __init__(
+            self,
+            repository: SafeCheckpointRepository | None = None,
+    ):
+        """
+        初始化安全状态注册表。
+
+        提供 repository：
+            使用 MySQL 持久化存储。
+
+        未提供 repository：
+            使用进程内存存储，供单元测试使用。
+        """
+
+        # 注入数据库访问层
+        self._repository = repository
+
+        # 根据当前存储模式选择待澄清状态存储实现
+        self.clarifications = (
+            repository.clarifications
+            if repository is not None
+            else ClarificationStore()
+        )
+
+        # 内存存储模式使用的字典
         self._checkpoints: dict[
             str,
             SafeCheckpoint,
         ] = {}
 
-        # 保护字典读写操作
+        # 保护内存状态读写
         self._lock = RLock()
 
     @staticmethod
@@ -114,30 +139,67 @@ class SafeCheckpointRegistry:
             checkpoint_ns=checkpoint_ns,
         )
 
-        # 加锁更新安全状态
+        # MySQL 持久化模式
+        if self._repository is not None:
+            record = SafeCheckpointRecord(
+                thread_id=checkpoint.thread_id,
+
+                checkpoint_id=checkpoint.checkpoint_id,
+
+                checkpoint_ns=checkpoint.checkpoint_ns,
+            )
+
+            # 保存安全指针与清除待澄清状态
+            self._repository.save(record)
+
+            return checkpoint
+
+        # 内存模式，供单元测试使用
         with self._lock:
 
             self.clarifications.remove(thread_id)
+
             self._checkpoints[
                 thread_id
             ] = checkpoint
 
         return checkpoint
 
-    # 4. 获取最后一个安全状态
-
+    # 4. 获取最后一次安全提交的状态
     def get(
-        self,
-        thread_id: str,
+            self,
+            thread_id: str,
     ) -> SafeCheckpoint | None:
-        """读取指定会话最后一个安全 Checkpoint。"""
+        """
+        读取当前会话最后一次安全提交的 Checkpoint。
+        """
 
-        thread_id = (
-            self._normalize_thread_id(
-                thread_id
-            )
+        # 校验并标准化会话标识
+        thread_id = self._normalize_thread_id(
+            thread_id
         )
 
+        # MySQL 持久化模式
+        if self._repository is not None:
+
+            record = self._repository.get(
+                thread_id
+            )
+
+            # 当前会话尚未提交安全状态
+            if record is None:
+                return None
+
+            # 将数据库记录转换为业务对象
+            return SafeCheckpoint(
+                thread_id=record.thread_id,
+
+                checkpoint_id=record.checkpoint_id,
+
+                checkpoint_ns=record.checkpoint_ns,
+            )
+
+        # 内存模式
         with self._lock:
 
             return self._checkpoints.get(
@@ -162,20 +224,29 @@ class SafeCheckpointRegistry:
         """
         删除指定会话的安全状态指针。
 
-        注意：
-        这里只删除注册表中的记录，
         不删除 LangGraph 实际保存的 Checkpoint。
         """
 
-        thread_id = (
-            self._normalize_thread_id(
-                thread_id
-            )
+        thread_id = self._normalize_thread_id(
+            thread_id
         )
 
+        # MySQL 持久化模式
+        if self._repository is not None:
+            # Repository 同时清理两种状态
+            self._repository.remove(
+                thread_id
+            )
+
+            return
+
+        # 内存模式
         with self._lock:
 
-            self.clarifications.remove(thread_id)
+            self.clarifications.remove(
+                thread_id
+            )
+
             self._checkpoints.pop(
                 thread_id,
                 None,
@@ -354,19 +425,17 @@ def prepare_safe_execution(
     )
 
     if saved_checkpoint is not None:
+        # 数据库中存在物理 Checkpoint，
+        # 但没有对应的安全状态指针。
+        #
+        # 暂时禁止继续执行，
+        # 避免误删除历史状态，
+        # 也避免恢复未经安全确认的状态。
 
-        # 所有历史均未被注册表确认安全
-        # 当前开发阶段直接清除该会话状态
-        checkpointer.delete_thread(
-            thread_id
+        raise RuntimeError(
+            "会话存在 Checkpoint，"
+            "但缺少可信安全状态指针"
         )
-
-        # 确认清理成功后才能继续执行
-        if checkpointer.get_tuple(config) is not None:
-
-            raise RuntimeError(
-                "未提交的 Checkpoint 清理失败"
-            )
 
     # 新会话或清理后的会话
     # 可以使用普通 thread_id 开始执行

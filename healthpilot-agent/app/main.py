@@ -1,7 +1,24 @@
 
 import logging
 
-from contextlib import asynccontextmanager
+from contextlib import (
+    asynccontextmanager,
+    ExitStack,
+)
+
+from app.infrastructure.checkpoint_pool import (
+    open_persistent_checkpointer,
+)
+
+from app.memory.safe_checkpoint_repository import (
+    SafeCheckpointRepository,
+)
+
+from app.memory.safe_checkpoint import (
+    SafeCheckpointRegistry,
+)
+
+from app.agent.health_agent import create_health_agent
 
 from fastapi import FastAPI
 
@@ -25,6 +42,10 @@ from app.infrastructure.redis_client import (
 
 from app.infrastructure.java_business_client import (
     JavaBusinessClient,
+)
+
+from app.infrastructure.thread_ownership_repository import (
+    ThreadOwnershipRepository,
 )
 
 logger = logging.getLogger(__name__)
@@ -55,6 +76,9 @@ async def lifespan(app: FastAPI):
 
     # Java业务HTTP客户端
     java_client: JavaBusinessClient | None = None
+
+    # MySQL Checkpointer 资源管理器
+    checkpoint_stack = ExitStack()
 
     try:
 
@@ -110,44 +134,126 @@ async def lifespan(app: FastAPI):
                 "Redis 不可用，应用继续启动：%s",
                 type(exc).__name__,
             )
+        # 初始化 MySQL 持久化 Checkpointer
+        logger.info(
+            "开始初始化 MySQL 持久化 Checkpointer"
+        )
+
+        # 1. 初始化 Checkpointer 共享资源
+        resources = await to_thread.run_sync(
+            checkpoint_stack.enter_context,
+            open_persistent_checkpointer(),
+        )
+
+        # 2. 获取持久化 Checkpointer
+        checkpointer = resources.checkpointer
+
+        app.state.checkpointer = checkpointer
+
+        logger.info(
+            "MySQL 持久化 Checkpointer 初始化成功"
+        )
+
+        # 3. 创建安全指针 Repository
+        safe_checkpoint_repository = (
+            SafeCheckpointRepository(
+                engine=resources.engine
+            )
+        )
+
+        # 4. 创建持久化安全状态注册表
+        registry = SafeCheckpointRegistry(
+            repository=safe_checkpoint_repository
+        )
+
+        app.state.safe_checkpoint_registry = registry
+
+        logger.info(
+            "持久化安全 Checkpoint 注册表初始化成功"
+        )
+        # 创建会话归属 Repository
+        thread_ownership_repository = (
+            ThreadOwnershipRepository(
+                engine=resources.engine
+            )
+        )
+
+        # 保存到 FastAPI 应用状态
+        app.state.thread_ownership_repository = (
+            thread_ownership_repository
+        )
+
+        logger.info(
+            "MySQL 会话归属服务初始化成功"
+        )
+
+        # 5. 创建 Health Agent
+        health_agent = await to_thread.run_sync(
+            create_health_agent,
+            checkpointer,
+        )
+
+        app.state.health_agent = health_agent
+
+        logger.info(
+            "Health Agent 初始化成功"
+        )
 
         yield
-
     finally:
         try:
+            # 防止应用关闭期间资源清理被取消
             with CancelScope(shield=True):
                 try:
-                    # 释放Java HTTP连接池
-                    if java_client is not None:
-                        try:
-                            await to_thread.run_sync(
-                                java_client.close
-                            )
-                            logger.info(
-                                "Java HTTP连接资源已释放"
-                            )
-                        finally:
-                            app.state.java_business_client = None
+                    # 1. 清除 Health Agent 引用
+                    app.state.health_agent = None
+                    app.state.safe_checkpoint_registry = None
+                    app.state.thread_ownership_repository = None
+
+                    # 2. 释放 Checkpointer 及 MySQL 连接池
+                    try:
+                        await to_thread.run_sync(
+                            checkpoint_stack.close
+                        )
+                        logger.info(
+                            "Checkpointer MySQL 资源已释放"
+                        )
+                    finally:
+                        app.state.checkpointer = None
+
                 finally:
+                    try:
+                        # 2. 释放 Java HTTP 连接池
+                        if java_client is not None:
+                            try:
+                                await to_thread.run_sync(
+                                    java_client.close
+                                )
 
-                    # 释放Redis连接资源
-                    await to_thread.run_sync(
-                        close_redis
-                    )
-
-                    logger.info(
-                        "Redis 连接资源已释放"
-                    )
+                                logger.info(
+                                    "Java HTTP连接资源已释放"
+                                )
+                            finally:
+                                app.state.java_business_client = None
+                    finally:
+                        # 3. 释放 Redis 连接资源
+                        await to_thread.run_sync(
+                            close_redis
+                        )
+                        logger.info(
+                            "Redis 连接资源已释放"
+                        )
 
         finally:
 
-            # 恢复原始线程池容量
+            # 4. 恢复原始线程池容量
             limiter.total_tokens = original_tokens
 
             logger.info(
                 "AnyIO 线程池容量已恢复：%s",
                 original_tokens,
             )
+
 
 
 

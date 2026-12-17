@@ -47,11 +47,12 @@ HEALTH_PLAN_OBJECT = (
     r"(?:计划|方案)"
 )
 PLAN_MODIFIERS = r"(?:一下)?(?:一份|一个)?(?:我的)?(?:本周|下周|这周|七天|7天|一周)?(?:的)?"
+GENERATION_DATE = r"(?:本周一|这周一|下周一|下下周一?|下个?星期|下个月|\d{4}-\d{2}-\d{2})(?:的)?"
 
 INTENT_RULES = {
     IntentType.GENERATE_PLAN: (
-        r"(生成|制定|创建|安排|制订)"
-        + PLAN_MODIFIERS + HEALTH_PLAN_OBJECT,
+        r"(生成|制定|创建|安排|制订|规划)"
+        + rf"(?:{PLAN_MODIFIERS}|{GENERATION_DATE})" + HEALTH_PLAN_OBJECT,
     ),
 
     IntentType.ADJUST_PLAN: (

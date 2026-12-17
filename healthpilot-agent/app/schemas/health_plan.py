@@ -11,6 +11,7 @@ from pydantic import (
     field_validator,
     model_validator,
     JsonValue,
+    StrictInt,
 )
 from pydantic.alias_generators import to_camel
 
@@ -52,7 +53,7 @@ class PlanItem(BaseModel):
 
     category: PlanCategory
     title: str = Field(min_length=1, max_length=150)
-    scheduled_weekdays: list[int] = Field(min_length=1, max_length=7)
+    scheduled_weekdays: list[StrictInt] = Field(min_length=1, max_length=7)
     target_quantity: Decimal = Field(ge=Decimal("0.01"), le=Decimal("999999.99"), max_digits=8, decimal_places=2)
     target_unit: str = Field(min_length=1, max_length=20)
     sort_order: int = Field(ge=0, le=2147483647, strict=True)

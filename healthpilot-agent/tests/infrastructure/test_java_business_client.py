@@ -8,9 +8,10 @@ import pytest
 
 from app.infrastructure import java_business_client as java
 from app.infrastructure.service_auth import AuthenticatedContext
-from tests.shared.profile_fixtures import profile_data
+from tests.shared.profile_fixtures import goal_data, profile_data
 
 PATH = "/internal/api/v1/health-profile"
+GOALS = "/internal/api/v1/health-goals"
 
 
 def auth(user=1, token="a.test.delegation"):
@@ -58,6 +59,54 @@ def test_pool_validation(monkeypatch):
     monkeypatch.setattr(java.settings, "java_http_max_keepalive_connections", 2)
     with pytest.raises(ValueError):
         java.JavaBusinessClient()
+
+
+def test_planning_gets_fresh_service_tokens_and_preserves_delegation(http):
+    create, requests, _, sign = http
+    responses = iter([profile_data(), [goal_data()], []])
+    client = create(lambda _: httpx.Response(200, json={"code": 0, "data": next(responses)}))
+    try:
+        ctx = auth()
+        assert client.get_health_profile(ctx).height_cm == 175.5
+        assert client.get_health_goals(ctx)[0].target_value == 8.25
+        assert client.get_health_goals(ctx) == []
+        assert [r.url.path for r in requests] == [PATH, GOALS, GOALS]
+        assert len({r.headers["authorization"] for r in requests}) == sign.call_count == 3
+        assert all(r.method == "GET" and not r.url.query and r.headers["x-user-delegation"]
+                   == ctx.delegation_token for r in requests)
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("data", [
+    None, {}, [None], [goal_data(), goal_data(id=3, status="PAUSED")],
+    [goal_data(userId=1)], [goal_data(category="UNKNOWN")], [goal_data(version=True)],
+    [goal_data(targetUnit=None)], [goal_data(targetValue=None)], [goal_data(targetValue="1")],
+    [goal_data(targetValue=-1)], [goal_data(targetValue=1.234)], [goal_data(targetValue=100000000)],
+    [goal_data(title="  ")], [goal_data(targetDate="2026-02-30")], [goal_data(targetDate=0)],
+    [goal_data(createdAt=0)], [goal_data(updatedAt="2026-12-01T12:00:00Z")],
+])
+def test_bad_goal_list_is_rejected_in_full(http, data):
+    client = http[0](lambda _: httpx.Response(200, json={"code": 0, "data": data}))
+    try:
+        with pytest.raises(java.JavaBusinessResponseError) as exc:
+            client.get_health_goals(auth())
+        assert "规律作息" not in str(exc.value)
+    finally:
+        client.close()
+
+
+def test_goals_timeout_no_retry(http):
+    def timeout(request):
+        raise httpx.ReadTimeout("synthetic")
+
+    client = http[0](timeout)
+    try:
+        with pytest.raises(java.JavaBusinessUnavailableError):
+            client.get_health_goals(auth())
+        assert len(http[1]) == 1
+    finally:
+        client.close()
 
 
 def test_fixed_endpoint_per_call_auth_headers_no_cookie_or_retry(http):

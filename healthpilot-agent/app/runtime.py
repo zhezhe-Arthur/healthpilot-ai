@@ -32,6 +32,7 @@ from app.guardrails.safety_response import (
 import string
 
 from app.runtime_context import BusinessRequestContext
+from app.services.plan_request_builder import PlanPreparationError, build_plan_request
 
 
 from app.schemas.health_profile import (
@@ -394,16 +395,13 @@ def run_health_chat(
         return review(
             "无效的会话标识。"
         )
-    # 2. 获取 Health Agent
+        # 2. 校验外部注入的 Health Agent
     try:
-        context_agent = agent
-
         if agent is None:
-
-            from app.agent.health_agent import (
-                health_agent,
+            raise RuntimeError(
+                "未注入 Health Agent"
             )
-            agent = health_agent
+        context_agent = agent
 
         # 获取当前会话执行锁
         session_lock = get_session_lock(
@@ -570,8 +568,9 @@ def run_weekly_plan(
         return handle_safety_service_exception(exc)
 
 
-    except Exception:
-        logger.exception("计划生成或结构化解析失败")
+    except Exception as exc:
+        # 异常文本可能包含完整画像、目标或模型原文。
+        logger.warning("计划生成或结构化解析失败：%s", type(exc).__name__)
 
         return review("计划生成或结构化解析失败")
 
@@ -584,8 +583,8 @@ def run_weekly_plan(
             expected_week_start_date=request.week_start_date,
         )
 
-    except Exception:
-        logger.exception("计划业务规则校验异常")
+    except Exception as exc:
+        logger.warning("计划业务规则校验异常：%s", type(exc).__name__)
 
         return review("计划业务规则校验失败")
 
@@ -1098,17 +1097,16 @@ def _run_request_locked(
         RouteTarget.ADJUST_PLAN,
     }:
 
-        # 意图识别成功不代表业务参数完整
-        if plan_request is None:
+        if plan_request is None and target == RouteTarget.GENERATE_PLAN:
+            if business_context is None:
+                return replace(review("暂时无法获取健康资料，请确认登录状态后重试。"), route=route)
+            try:
+                plan_request = build_plan_request(user_text, business_context)
+            except PlanPreparationError as exc:
+                return replace(review(str(exc)), route=route)
 
-            return RuntimeResult(
-                status="REVIEW",
-                messages=[
-                    "需要先获取已确认的健康资料"
-                    "及完整的计划请求参数。"
-                ],
-                route=route,
-            )
+        if plan_request is None:
+            return replace(review("调整计划需要先提供目标周草稿及版本。"), route=route)
 
         # 验证可信业务层提供的计划请求
         try:

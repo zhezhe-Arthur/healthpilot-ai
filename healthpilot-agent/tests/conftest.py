@@ -2,6 +2,10 @@
 import urllib.request
 
 import httpx
+try:
+    import httpx2
+except ImportError:  # 兼容仍使用 httpx 的旧版模型 SDK
+    httpx2 = None
 import pytest
 from redis import Redis
 
@@ -24,6 +28,9 @@ def offline_http_boundary(request, monkeypatch):
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", forbidden)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", async_forbidden)
+    if httpx2 is not None:
+        monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", forbidden)
+        monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", async_forbidden)
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", forbidden)
     yield
     assert not attempted, "后台线程中发生了未隔离的真实 HTTP 调用"

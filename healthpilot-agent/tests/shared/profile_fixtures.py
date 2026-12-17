@@ -9,3 +9,12 @@ def profile_data(**changes):
         "createdAt": "2026-12-16T08:00:00", "updatedAt": "2026-12-16T09:00:00.124567",
         **changes,
     }
+
+
+def goal_data(**changes):
+    return {
+        "id": 12, "category": "SLEEP", "title": "规律作息", "description": None,
+        "targetValue": 8.25, "targetUnit": "小时", "targetDate": "2027-01-04",
+        "status": "ACTIVE", "version": 1, "createdAt": "2026-12-16T08:00:00",
+        "updatedAt": "2026-12-16T08:01:00.123456", **changes,
+    }

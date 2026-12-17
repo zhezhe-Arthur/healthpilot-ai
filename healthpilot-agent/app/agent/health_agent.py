@@ -26,8 +26,7 @@ from app.schemas.health_memory import (
 )
 from app.middleware.safety_middleware import SafetyMiddleware
 
-from app.memory.checkpointer import health_checkpointer
-
+from langgraph.checkpoint.base import BaseCheckpointSaver
 
 # 专业 Skills 所在目录
 SKILLS_DIR = Path(__file__).resolve().parents[1] / "skills"
@@ -89,29 +88,67 @@ SYSTEM_PROMPT = """
     - 始终使用中文回复。
 """
 
+# 4. Health Agent 工厂函数
+def create_health_agent(
+    checkpointer: BaseCheckpointSaver,
+):
+    """
+    创建 Health Agent。
 
-# 4. 创建单 Agent
-health_agent = create_deep_agent(
-    model=model,
-    tools=[],
-    subagents=[],
-    system_prompt=SYSTEM_PROMPT,
-    backend=backend,
-    skills=["/skills/"],
-    checkpointer=health_checkpointer,
-    permissions=[
-        FilesystemPermission(
-            operations=["write"],
-            paths=["/skills/**"],
-            mode="deny",
-        ),
-    ],
-    middleware=[
-        SafetyMiddleware(
-            structured_output=False,
-        ),
-    ],
-)
+    Checkpointer 由外部调用方注入。
+
+    正式运行环境：
+        使用 MySQL 持久化 Checkpointer。
+
+    单元测试环境：
+        可以注入 InMemorySaver。
+    """
+
+    # 禁止无 Checkpointer 启动
+    if checkpointer is None:
+        raise ValueError(
+            "Health Agent 必须提供 Checkpointer"
+        )
+
+    return create_deep_agent(
+
+        # 大语言模型
+        model=model,
+
+        # 当前尚未开放业务工具
+        tools=[],
+
+        # 禁用通用子 Agent
+        subagents=[],
+
+        # 系统提示词
+        system_prompt=SYSTEM_PROMPT,
+
+        # 文件系统后端
+        backend=backend,
+
+        # 专业健康 Skills
+        skills=["/skills/"],
+
+        # 外部注入的 Checkpointer
+        checkpointer=checkpointer,
+
+        # 禁止修改专业 Skills
+        permissions=[
+            FilesystemPermission(
+                operations=["write"],
+                paths=["/skills/**"],
+                mode="deny",
+            ),
+        ],
+
+        # 健康安全审查中间件
+        middleware=[
+            SafetyMiddleware(
+                structured_output=False,
+            ),
+        ],
+    )
 
 
 MEMORY_EXTRACTION_PROMPT = """

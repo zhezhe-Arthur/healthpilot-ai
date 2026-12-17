@@ -8,6 +8,7 @@ from app.infrastructure.java_business_client import (
     JavaBusinessClient,
 )
 
+from app.schemas.health_goal import HealthGoalResponse
 from app.schemas.health_profile import (
     HealthProfileResponse,
 )
@@ -46,3 +47,6 @@ class BusinessRequestContext:
         return self.java_client.get_health_profile(
             self.auth_context
         )
+
+    def get_health_goals(self) -> list[HealthGoalResponse]:
+        return self.java_client.get_health_goals(self.auth_context)

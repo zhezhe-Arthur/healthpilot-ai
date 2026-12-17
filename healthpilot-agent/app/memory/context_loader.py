@@ -279,15 +279,13 @@ def load_conversation_context(
             "configurable"
         ]["thread_id"]
 
-        # 如果没有传入测试 Agent，
-        # 则使用实际 Health Agent
+
+        # 历史记录必须通过外部注入的 Agent 读取
         if agent is None:
 
-            from app.agent.health_agent import (
-                health_agent,
+            raise RuntimeError(
+                "读取会话历史时未注入 Health Agent"
             )
-
-            agent = health_agent
 
         # 读取当前会话状态快照
         snapshot = agent.get_state(
@@ -423,14 +421,11 @@ def load_safe_conversation_context(
                     loaded=True,
                 )
 
-            # 获取实际 Health Agent
+            # 使用外部注入的 Agent 读取安全快照
             if agent is None:
-
-                from app.agent.health_agent import (
-                    health_agent,
+                raise RuntimeError(
+                    "读取安全 Checkpoint 时未注入 Health Agent"
                 )
-
-                agent = health_agent
 
             # 读取指定安全 Checkpoint
 

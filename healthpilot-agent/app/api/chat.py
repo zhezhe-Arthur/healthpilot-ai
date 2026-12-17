@@ -123,22 +123,79 @@ def chat(
         Depends(require_chat_access),
     ],
 ) -> ChatResponse:
-    # 1. 创建新会话或校验已有会话归属
-    #
-    # 注意：必须放在下面的try之外，
-    # 否则权限异常会被错误转换为500。
+    # 获取应用启动时创建的 Health Agent
+    health_agent = getattr(
+        http_request.app.state,
+        "health_agent",
+        None,
+    )
+
+    # Agent 未就绪时禁止处理请求
+    if health_agent is None:
+
+        logger.error(
+            "Health Agent 尚未初始化"
+        )
+
+        raise HTTPException(
+            status_code=503,
+            detail="Agent 服务尚未就绪。",
+        )
+
+    # 获取应用级持久化安全状态注册表
+    registry = getattr(
+        http_request.app.state,
+        "safe_checkpoint_registry",
+        None,
+    )
+
+    # 禁止正式请求静默降级到内存模式
+    if registry is None:
+
+        logger.error(
+            "安全 Checkpoint 注册表尚未初始化"
+        )
+
+        raise HTTPException(
+            status_code=503,
+            detail="会话状态服务尚未就绪。",
+        )
+
+    # 获取持久化会话归属 Repository
+    thread_ownership_repository = getattr(
+        http_request.app.state,
+        "thread_ownership_repository",
+        None,
+    )
+
+    # 会话归属服务必须可用
+    if thread_ownership_repository is None:
+
+        logger.error(
+            "会话归属 Repository 尚未初始化"
+        )
+
+        raise HTTPException(
+            status_code=503,
+            detail="会话服务尚未就绪。",
+        )
+
+    # 创建新会话或验证已有会话归属
     thread_id = resolve_owned_thread(
         user_id=context.user_id,
+
         thread_id=request.thread_id,
+
+        repository=thread_ownership_repository,
     )
     try:
-        # 2. 获取应用级共享Java业务客户端
+        # 获取应用级共享Java业务客户端
         java_client = getattr(
             http_request.app.state,
             "java_business_client",
             None,
         )
-        # 3. 构造本次请求独立的业务上下文
+        # 构造本次请求独立的业务上下文
         business_context = None
 
         if java_client is not None:
@@ -147,10 +204,15 @@ def chat(
                 java_client=java_client,
             )
 
-        # 4. 执行Runtime
+        # 执行Runtime
         result = run_request(
             request.message,
             thread_id=thread_id,
+            # 持久化 Health Agent
+            health_agent=health_agent,
+            # 持久化安全状态注册表
+            registry=registry,
+            # 本次请求的可信业务上下文
             business_context=business_context,
         )
         return to_chat_response(result)

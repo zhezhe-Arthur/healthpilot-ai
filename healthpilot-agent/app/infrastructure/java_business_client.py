@@ -6,7 +6,8 @@ import httpx
 
 from app.config import settings
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
+from app.schemas.health_goal import HealthGoalResponse
 
 from app.schemas.health_profile import (
     HealthProfileResponse,
@@ -74,7 +75,9 @@ class _NoCookies(DefaultCookiePolicy):
 
 class JavaBusinessClient:
 
-    MAX_PROFILE_BYTES = 64 * 1024
+    MAX_RESPONSE_BYTES = 64 * 1024
+    HEALTH_GOALS_PATH = "/internal/api/v1/health-goals"
+    _goals = TypeAdapter(list[HealthGoalResponse])
 
     HEALTH_PROFILE_PATH = (
         "/internal/api/v1/health-profile"
@@ -227,7 +230,8 @@ class JavaBusinessClient:
     def _parse_response(
         self,
         response: httpx.Response,
-    ) -> dict:
+        expected_type: type = dict,
+    ) -> dict | list:
 
         status = response.status_code
 
@@ -288,7 +292,7 @@ class JavaBusinessClient:
                 raise JavaBusinessResponseError("Java业务响应编码不合法")
             body = bytearray()
             for chunk in response.iter_bytes():
-                if len(body) + len(chunk) > self.MAX_PROFILE_BYTES:
+                if len(body) + len(chunk) > self.MAX_RESPONSE_BYTES:
                     raise JavaBusinessResponseError("Java业务响应过大")
                 body.extend(chunk)
             payload = json.loads(body)
@@ -318,7 +322,7 @@ class JavaBusinessClient:
         # 10. 校验业务数据
         data = payload.get("data")
 
-        if not isinstance(data, dict):
+        if not isinstance(data, expected_type):
 
             raise JavaBusinessResponseError(
                 "Java业务数据结构不合法"
@@ -332,11 +336,12 @@ class JavaBusinessClient:
         self,
         path: str,
         context: AuthenticatedContext,
-    ) -> dict:
+    ) -> dict | list:
 
         # 1. 当前只允许访问已定义的业务接口
         if path not in (
             self.HEALTH_PROFILE_PATH,
+            self.HEALTH_GOALS_PATH,
         ):
             raise ValueError(
                 "不允许访问该Java业务接口"
@@ -359,7 +364,7 @@ class JavaBusinessClient:
 
             response = self._client.send(request, stream=True)
             try:
-                return self._parse_response(response)
+                return self._parse_response(response, list if path == self.HEALTH_GOALS_PATH else dict)
             finally:
                 response.close()
 
@@ -395,7 +400,15 @@ class JavaBusinessClient:
             ) from None
 
 
-    # 7. 释放HTTP连接资源
+    # 7. 获取进行中的健康目标
+    def get_health_goals(self, context: AuthenticatedContext) -> list[HealthGoalResponse]:
+        data = self._get(path=self.HEALTH_GOALS_PATH, context=context)
+        try:
+            return self._goals.validate_python(data)
+        except ValidationError:
+            raise JavaBusinessResponseError("Java健康目标数据结构不合法") from None
+
+    # 8. 释放HTTP连接资源
     def close(self) -> None:
 
         self._client.close()

@@ -1,4 +1,4 @@
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 import os
@@ -260,6 +260,90 @@ class Settings(BaseSettings):
         default=30,
         ge=1,
         le=60,
+    )
+
+    # LangGraph Checkpointer MySQL 配置
+    # 数据库服务器地址
+    checkpoint_mysql_host: str = Field(
+        default="127.0.0.1",
+        min_length=1,
+        max_length=255,
+    )
+
+    # 数据库端口
+    checkpoint_mysql_port: int = Field(
+        default=3306,
+        ge=1,
+        le=65535,
+    )
+
+    # Agent 状态数据库名称
+    checkpoint_mysql_database: str = Field(
+        default="healthpilot_agent",
+        min_length=1,
+        max_length=64,
+    )
+
+    # 数据库用户名
+    checkpoint_mysql_user: str = Field(
+        default="healthpilot_agent",
+        min_length=1,
+        max_length=32,
+    )
+
+    # 数据库密码
+    checkpoint_mysql_password: SecretStr = Field(
+        default=SecretStr(""),
+    )
+
+    # 建立数据库连接的超时时间
+    checkpoint_mysql_connect_timeout: int = Field(
+        default=5,
+        ge=1,
+        le=60,
+    )
+
+    # 数据库读取超时时间
+    checkpoint_mysql_read_timeout: int = Field(
+        default=10,
+        ge=1,
+        le=120,
+    )
+
+    # 数据库写入超时时间
+    checkpoint_mysql_write_timeout: int = Field(
+        default=10,
+        ge=1,
+        le=120,
+    )
+
+    # Checkpointer MySQL 连接池配置
+    # 连接池常驻连接容量
+    checkpoint_mysql_pool_size: int = Field(
+        default=5,
+        ge=1,
+        le=50,
+    )
+
+    # 允许额外创建的临时连接数
+    checkpoint_mysql_max_overflow: int = Field(
+        default=5,
+        ge=0,
+        le=50,
+    )
+
+    # 等待获取数据库连接的超时时间
+    checkpoint_mysql_pool_timeout: int = Field(
+        default=5,
+        ge=1,
+        le=60,
+    )
+
+    # 数据库连接回收时间
+    checkpoint_mysql_pool_recycle: int = Field(
+        default=1800,
+        ge=60,
+        le=86400,
     )
 
 

@@ -102,6 +102,8 @@ def test_uncomparable_unit_requires_review():
     {"targetQuantity": "1.001"}, {"targetQuantity": "NaN"}, {"targetQuantity": "Infinity"},
     {"targetUnit": "x" * 21}, {"targetUnit": " "},
     {"scheduledWeekdays": [1, 1]}, {"scheduledWeekdays": [8]},
+    {"scheduledWeekdays": [True, 2, 3, 4, 5, 6, 7]},
+    {"scheduledWeekdays": ["1", 2, 3, 4, 5, 6, 7]},
     {"sortOrder": 2147483648},
 ])
 def test_unsavable_item_is_rejected(changes):

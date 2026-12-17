@@ -1,7 +1,8 @@
 """仅本机验收。使用独立 Java/FastAPI 进程、测试库、临时密钥和一次性 Redis 前缀。
 
 从 healthpilot-agent 执行，--target 指向隔离 mvn test 的 target。
-默认只替换安全模型响应。--live 单独执行六次真实模型请求，不重试顶层请求。
+默认只替换安全模型响应。--live 执行六次画像等请求。
+--plans 单独验收候选计划，默认替换模型响应，搭配 --live 仅发送一次真实聊天。
 """
 import argparse
 import base64
@@ -35,6 +36,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 HOST = "127.0.0.1"
 PROFILE = "/internal/api/v1/health-profile"
+GOALS = "/internal/api/v1/health-goals"
 CHAT = "/api/v1/agent/chat"
 QUERY = "查看我的健康画像"
 ENV = os.environ
@@ -46,7 +48,7 @@ def check(value):
         raise AssertionError("unexpected result")
 
 
-def agent_worker(port, live, events):
+def agent_worker(port, live, events, plans=False):
     """仅向证据文件写入调用类型、次数和结果类别。"""
     check(ENV["CACHE_KEY_PREFIX"].startswith("healthpilot:test:"))
     check(ENV["JAVA_SERVER_URL"].startswith("http://127.0.0.1:"))
@@ -63,7 +65,8 @@ def agent_worker(port, live, events):
             print(item, file=log)
 
     guard = llm_guard._call_guard
-    send = httpx.Client.send
+    from tests.manual.model_budget import ModelBudget
+    budget = ModelBudget(16 if plans and live else (None if live else 0))
     classify = classifier._call_intent_model
     generate = LimitedChatOpenAI._generate
     check(settings.cache_key_prefix == ENV["CACHE_KEY_PREFIX"])
@@ -75,11 +78,44 @@ def agent_worker(port, live, events):
         record("intent")
         return classify(*args, **kwargs)
 
-    def counted_generation(self, *args, **kwargs):
+    if plans:
+        from deepagents.backends.filesystem import FilesystemBackend
+        from langchain_core.messages import AIMessage, HumanMessage
+        from langchain_core.outputs import ChatGeneration, ChatResult
+        from tests.shared.plan_fixtures import plan_data
+        read = FilesystemBackend.read
+
+        def counted_read(self, file_path, *args, **kwargs):
+            result = read(self, file_path, *args, **kwargs)
+            if not result.error:
+                if str(file_path).endswith("weekly-planning/SKILL.md"):
+                    record("weekly_skill")
+                else:
+                    record("skill_file")
+            return result
+
+        FilesystemBackend.read = counted_read
+
+    def counted_generation(self, messages, *args, **kwargs):
+        if plans and not live:
+            payload = json.loads(next(m.content for m in messages if isinstance(m, HumanMessage)))
+            check(payload["mode"] == "MANUAL" and payload["operation"] == "GENERATE")
+            check(len(payload["healthGoals"]) == 1)
+            record("mock_weekly")
+            data = plan_data(payload["weekStartDate"])
+            data["items"][0]["title"] = (payload["confirmedProfile"]["sleepSchedule"]
+                                         + payload["healthGoals"][0]["title"])
+            result = AIMessage(content="", tool_calls=[dict(name="WeeklyPlan", args=data, id="plan")])
+            return ChatResult(generations=[ChatGeneration(message=result)])
         if not live:
             raise RuntimeError("offline")
+        budget.generation()
         record("model_generate")
-        return generate(self, *args, **kwargs)
+        try:
+            return generate(self, messages, *args, **kwargs)
+        except Exception as exc:
+            record("model_error_" + type(exc).__name__)
+            raise
 
     def checked(*args, **kwargs):
         direction = kwargs["direction"]
@@ -94,19 +130,10 @@ def agent_worker(port, live, events):
             record("guard_" + direction + "_error")
             raise
 
-    def counted(self, request, *args, **kwargs):
-        if request.url.host == "api.deepseek.com":
-            if not live:
-                raise RuntimeError("offline")
-            record("deepseek")
-        elif request.url.path == PROFILE:
-            record("profile")
-        return send(self, request, *args, **kwargs)
-
     llm_guard._call_guard = checked
     classifier._call_intent_model = counted_intent
     LimitedChatOpenAI._generate = counted_generation
-    httpx.Client.send = counted
+    budget.install(record, {PROFILE: "profile", GOALS: "goals"})
     uvicorn.run(app, host=HOST, port=port, log_config=None, access_log=False)
 
 
@@ -224,7 +251,8 @@ def base_env():
 
 
 class Run:
-    def __init__(self, output, live):
+    def __init__(self, output, live, plans=False):
+        self.plans = plans
         self.output = output
         self.live = live
         self.records = []
@@ -289,6 +317,8 @@ class Run:
                 py_env["DEEPSEEK_API_KEY"] = "disabled-for-tests"
             self.current = "isolated-python"
             cmd = [sys.executable, str(Path(__file__).resolve()), "--worker", str(agent), "--events", str(self.events)]
+            if self.plans:
+                cmd.append("--plans")
             stack.enter_context(process(cmd + (["--live"] if self.live else []), py_env, ROOT, python + "/health"))
             self.internal_http = stack.enter_context(httpx.Client(base_url=origin, timeout=30, trust_env=False))
             if web:
@@ -317,7 +347,10 @@ class Run:
                                            json={"message": QUERY, "delegation_token": "synthetic-private"})
                 check(response.status_code == 422 and "synthetic-private" not in response.text)
                 self.mark(self.current, http=422, redacted=True)
-            self.scenarios()
+            if self.plans:
+                self.plan_scenarios()
+            else:
+                self.scenarios()
 
     def api(self, method, path, status=200, user=None, **fields):
         headers = {} if user is None else {"Authorization": "Bearer " + user}
@@ -338,13 +371,13 @@ class Run:
             self.mark(label, register=201, login=200)
         return token
 
-    def grant(self, token):
+    def grant(self, token, scope="health-profile:read", *, expired=False):
         identity = jwt.decode(token, self.secret, algorithms=["HS256"], issuer="healthpilot-ai")
-        now = int(time.time())
+        now = int(time.time()) - (240 if expired else 0)
         return jwt.encode(dict(iss="healthpilot-java", aud=["healthpilot-java-delegation"],
                                sub=identity["sub"], sid=identity["sid"], iat=now, exp=now+180,
                                token_type="delegation", delegate="healthpilot-agent",
-                               scope="health-profile:read", jti=str(uuid4())), self.java_key, algorithm="RS256")
+                               scope=scope, jti=str(uuid4())), self.java_key, algorithm="RS256")
 
     def service(self, grant, offset=0):
         now = int(time.time()) + offset
@@ -353,8 +386,8 @@ class Run:
                                jti=str(uuid4()), delegation_sha256=hashlib.sha256(grant.encode()).hexdigest()),
                           self.agent_key, algorithm="RS256")
 
-    def internal(self, service, grant):
-        return self.internal_http.get(PROFILE, headers={"Authorization": "Bearer " + service, "X-User-Delegation": grant})
+    def internal(self, service, grant, path=PROFILE):
+        return self.internal_http.get(path, headers={"Authorization": "Bearer " + service, "X-User-Delegation": grant})
 
     def expect(self, case, status, grant, service=None, notes=None):
         self.current = case
@@ -422,6 +455,108 @@ class Run:
         if not self.live:
             check(details["passed"])
         return result.get("threadId")
+
+    def goal_permissions(self, user):
+        # 仅针对本脚本创建的测试用户、临时签名密钥和测试端口。
+        self.current = "T04"
+        profile = self.grant(user)
+        goals = self.grant(user, "health-goals:read")
+        check(self.internal(self.service(profile), profile, GOALS).status_code == 403)
+        check(self.internal(self.service(goals), goals).status_code == 403)
+        check(self.internal(user, goals, GOALS).status_code == 401)
+        self.mark("T04", wrongScope=[403, 403], accessToken=401)
+        other = self.register("other-plan-user")
+        self.current = "T05"
+        other_grant = self.grant(other,"health-goals:read")
+        other_response = self.internal(self.service(other_grant), other_grant, GOALS)
+        check(other_response.status_code == 200 and other_response.json()["data"] == [])
+        check(self.internal(self.service(goals), other_grant, GOALS).status_code == 401)
+        self.mark("T05", isolated=True, mismatched=401)
+        self.current = "T06"
+        expired = self.grant(user, "health-goals:read", expired=True)
+        check(self.internal(self.service(expired), expired, GOALS).status_code == 401)
+        self.mark("T06", expiredDelegation=401)
+        self.current = "T07"
+        service = self.service(goals)
+        first = self.internal(service, goals, GOALS)
+        check(first.status_code == 200 and len(first.json()["data"]) == 1)
+        check("no-store" in first.headers.get("cache-control",""))
+        check(self.internal(service, goals, GOALS).status_code == 401)
+        self.mark("T07", first=200, replay=401, noStore=True)
+
+    def plan_scenarios(self):
+        from collections import Counter
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+        user = self.register("register-plan")
+        self.current = "empty-plans"
+        check(self.api("GET", "health-plans", user=user) == [])
+        thread = None
+
+        def ask_plan(case, message, missing=None, expected_title=None):
+            nonlocal thread
+            self.current = case
+            start = time.monotonic()
+            before = len(self.events.read_text().splitlines())
+            self.top += 1
+            check(not self.live or self.top == 1)
+            today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+            expected = (today + timedelta(days=7 - today.weekday())).isoformat()
+            try:
+                result = self.chat(user, message, thread)
+            finally:
+                calls = Counter(self.events.read_text().splitlines()[before:])
+                self.mark(case + "-trace", calls=dict(calls), seconds=round(time.monotonic()-start, 3))
+            thread = result["threadId"]
+            self.mark(case, status=result["status"], intent=result["intent"], http=200)
+            check(result["intent"] == "GENERATE_PLAN" and calls["profile"] == 1)
+            check(calls["goals"] == int(missing != "健康画像"))
+            if missing:
+                check(result["status"] == "REVIEW" and any(missing in m for m in result["messages"]))
+                check(not calls["mock_weekly"])
+                return
+            check(result["status"] == "READY")
+            draft = result["data"]
+            check(set(draft) == {"weekStartDate", "items"} and draft["weekStartDate"] == expected)
+            items = draft["items"]
+            check(0 < len(items) <= 40 and len({item["sortOrder"] for item in items}) == len(items))
+            check({d for item in items for d in item["scheduledWeekdays"].split(",")} == set("1234567"))
+            check(all(i["category"] in {"BODY","DIET","SLEEP","MENTAL","GOAL"}
+                      and i["title"].strip() and i["targetQuantity"] > 0 and i["targetUnit"].strip()
+                      for i in items))
+            if self.live:
+                check(0 < calls["model_generate"] <= calls["deepseek"] <= 16
+                      and calls["weekly_skill"] > 0 and calls["guard_input_PASS"] == 2
+                      and calls["guard_output_PASS"] == 1)
+            else:
+                check(calls["mock_weekly"] == 1 and calls["mock_input"] == 2 and calls["mock_output"] == 1)
+                check(items[0]["title"] == expected_title)
+            self.mark(case + "-draft", count=len(items), categories=sorted({i["category"] for i in items}),
+                      start=expected, verified=True)
+
+        if not self.live:
+            ask_plan("T02", "规划健康计划", "健康画像")
+        self.current = "create-profile"
+        self.api("POST", "health-profile", 201, user, birthYear=1990, heightCm=175.5, activityLevel="LIGHT",
+                 timezone="Asia/Shanghai", sleepSchedule="作息规律", healthNotes="日常习惯是饭后轻松散步，无已知活动限制")
+        if not self.live:
+            ask_plan("T03", "帮我制定健康计划", "健康目标")
+        self.current = "create-goal"
+        goal = self.api("POST", "health-goals", 201, user, category="SLEEP", title="保持规律作息")
+        check(goal["status"] == "ACTIVE")
+        if not self.live:
+            self.goal_permissions(user)
+        try:
+            ask_plan("T01", "规划健康计划", expected_title="作息规律保持规律作息")
+            if not self.live:
+                self.api("PATCH", "health-profile", user=user, version=0, sleepSchedule="早睡早起")
+                ask_plan("T10", "帮我制定下周的健康计划", expected_title="早睡早起保持规律作息")
+                self.api("PATCH", "health-goals/" + str(goal["id"]), user=user,
+                         version=goal["version"], title="保持起床时间")
+                ask_plan("T11-T19", "规划健康计划", expected_title="早睡早起保持起床时间")
+        finally:
+            check(self.api("GET", "health-plans", user=user) == [])
+            self.mark("T20", before=0, after=0)
 
     def scenarios(self):
         a, b, empty = self.register("E02"), self.register("E03"), self.register("setup-empty")
@@ -500,14 +635,15 @@ if __name__ == "__main__":
     parser.add_argument("--target", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--live", action="store_true")
+    parser.add_argument("--plans", action="store_true", help="只验收候选计划，搭配 --live 允许一次真实聊天")
     parser.add_argument("--web", action="store_true", help="通过独立的 Vite preview 代理公开接口")
     parser.add_argument("--worker", type=int)
     parser.add_argument("--events", type=Path)
     args = parser.parse_args()
     if args.worker:
-        agent_worker(args.worker, args.live, args.events)
+        agent_worker(args.worker, args.live, args.events, args.plans)
     else:
-        run = Run(args.output, args.live)
+        run = Run(args.output, args.live, args.plans)
         try:
             run.run(args.target.resolve(), args.web)
         except Exception as exc:

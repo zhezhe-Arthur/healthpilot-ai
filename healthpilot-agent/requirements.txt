@@ -8,3 +8,8 @@ PyYAML
 redis==8.2.0
 PyJWT[crypto]==2.15.1
 httpx
+tzdata
+# LangGraph MySQL Checkpointer
+langgraph-checkpoint-mysql[pymysql]==3.0.0
+# MySQL 数据库连接池
+SQLAlchemy>=2.0,<2.1
