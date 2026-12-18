@@ -24,6 +24,125 @@ const answer: ChatResponse = {
   adjustmentTarget: null,
 };
 
+const candidate = {
+  weekStartDate: '2026-12-28',
+  items: ['BODY', 'MENTAL', 'DIET', 'SLEEP', 'GOAL'].map(
+    (category, sortOrder) => ({
+      category,
+      sortOrder,
+      title: '虚构任务' + sortOrder,
+      targetQuantity: 12.5,
+      targetUnit: '分钟',
+      scheduledWeekdays: sortOrder === 0 ? '1,3,5' : '2,4,6,7',
+    }),
+  ),
+};
+const generated = { ...answer, intent: 'GENERATE_PLAN', data: candidate };
+
+describe('candidate plan', () => {
+  it('renders dates across years and all categories without writing a draft', async () => {
+    login();
+    const gate = deferred<void>();
+    const adapter = vi.fn(async (config) => {
+      await gate.promise;
+      return reply(config, { ...generated, messages: ['请核对安排'] });
+    });
+    transport.defaults.adapter = adapter;
+    render(<ChatPage />);
+    fireEvent.change(screen.getByLabelText('向健康助手提问'), {
+      target: { value: '规划健康计划' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '发送消息' }));
+    expect(screen.getByText(/正在处理计划请求/)).toBeInTheDocument();
+    await act(async () => {
+      gate.resolve();
+    });
+    await screen.findByLabelText('候选健康计划');
+    for (const label of [
+      '运动',
+      '饮食',
+      '睡眠',
+      '心理健康',
+      '目标',
+      '候选计划 · 待确认',
+      '请核对安排',
+      '2026-12-28 至 2027-01-03',
+      '周一 12/28',
+      '周五 01/01',
+    ]) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    expect(screen.getAllByText('12.5 分钟')).toHaveLength(5);
+    expect(screen.getAllByText('周日 01/03')).toHaveLength(4);
+    expect(screen.getByText(/尚未保存或生效/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /保存|确认/ })).toBeNull();
+    expect(adapter).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(adapter.mock.calls[0]?.[0].data)).toEqual({
+      message: '规划健康计划',
+      threadId: null,
+    });
+  });
+
+  it.each([
+    { status: 'REVIEW', message: '请先前往健康画像页面' },
+    { status: 'REVIEW', message: '请先前往健康目标页面' },
+    { status: 'REVIEW', message: '健康资料服务暂时不可用' },
+    { status: 'REJECT', message: '安全审查未通过' },
+  ])('shows $message without a plan', async ({ status, message }) => {
+    login();
+    transport.defaults.adapter = async (config) =>
+      reply(config, { ...generated, status, messages: [message] });
+    await useChat.getState().send('规划健康计划');
+    render(<ChatPage />);
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.queryByLabelText('候选健康计划')).toBeNull();
+    expect(JSON.stringify(useChat.getState().messages)).not.toContain(
+      '虚构任务',
+    );
+  });
+
+  it.each([
+    { ...candidate, weekStartDate: '2026-12-30' },
+    { ...candidate, items: [candidate.items[0]] },
+    { ...candidate, items: [...candidate.items, candidate.items[0]] },
+    ...[
+      { category: 'UNKNOWN' },
+      { targetQuantity: 0 },
+      { targetUnit: ' ' },
+      { scheduledWeekdays: '1,1,8' },
+    ].map((change) => ({
+      ...candidate,
+      items: [
+        { ...candidate.items[0], ...change },
+        ...candidate.items.slice(1),
+      ],
+    })),
+    JSON.stringify(candidate),
+  ])('keeps malformed plan $# out of chat', async (data) => {
+    login();
+    transport.defaults.adapter = async (config) =>
+      reply(config, { ...generated, data });
+    await useChat.getState().send('规划健康计划');
+    expect(useChat.getState().messages[1]?.text).toContain('内容不完整');
+    expect(JSON.stringify(useChat.getState().messages)).not.toContain(
+      '虚构任务',
+    );
+  });
+  it('keeps the next turn separate and resets the preview', async () => {
+    login();
+    transport.defaults.adapter = async (config) => reply(config, generated);
+    await useChat.getState().send('规划健康计划');
+    transport.defaults.adapter = async (config) =>
+      reply(config, { ...generated, intent: 'QUERY_PROFILE' });
+    await useChat.getState().send('查询健康画像');
+    expect(useChat.getState().messages).toHaveLength(4);
+    expect(useChat.getState().messages[1]?.plan).toEqual(candidate);
+    expect(useChat.getState().messages[3]?.plan).toBeUndefined();
+    useChat.getState().reset();
+    expect(useChat.getState().messages).toEqual([]);
+  });
+});
+
 describe('chat state and UI', () => {
   it('shows a genuine empty conversation and shortcuts populate the composer', () => {
     render(<ChatPage />);

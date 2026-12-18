@@ -3,6 +3,7 @@ import { chatApi } from '../api/services';
 import { isCanceled, toApiError } from '../api/client';
 import { useSession } from './session';
 import type { ChatResponse } from '../types/api';
+import { parsePlanPreview, type PlanPreview } from '../utils/planPreview';
 import type { ApiError } from '../api/client';
 
 export interface ChatMessage {
@@ -11,6 +12,7 @@ export interface ChatMessage {
   text: string;
   status?: ChatResponse['status'];
   intent?: string | null;
+  plan?: PlanPreview;
 }
 interface ChatState {
   threadId: string | null;
@@ -77,8 +79,13 @@ export const useChat = create<ChatState>((set, get) => ({
       if (!['READY', 'REVIEW', 'REJECT'].includes(response.status))
         throw new Error('Invalid chat status');
       // Non-READY never renders business data or memory candidates, even if a server misbehaves.
+      const generating =
+        response.status === 'READY' && response.intent === 'GENERATE_PLAN';
+      const plan = generating ? parsePlanPreview(response.data) : undefined;
       const body =
-        response.status === 'READY' && typeof response.data === 'string'
+        response.status === 'READY' &&
+        !generating &&
+        typeof response.data === 'string'
           ? response.data
           : '';
       const hints =
@@ -96,7 +103,12 @@ export const useChat = create<ChatState>((set, get) => ({
           {
             id: crypto.randomUUID(),
             role: 'assistant',
-            text: [body, hints].filter(Boolean).join('\n\n') || fallback,
+            text: generating
+              ? plan
+                ? hints
+                : '候选计划内容不完整，请重新生成。'
+              : [body, hints].filter(Boolean).join('\n\n') || fallback,
+            plan,
             status: response.status,
             intent: response.intent,
           },

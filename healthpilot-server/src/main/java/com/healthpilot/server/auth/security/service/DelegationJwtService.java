@@ -28,6 +28,11 @@ public class DelegationJwtService {
     // 当前允许的业务权限
     public static final String HEALTH_PROFILE_READ =
             "health-profile:read";
+    public static final String HEALTH_GOALS_READ = "health-goals:read";
+    private static final String CHAT_READ = HEALTH_PROFILE_READ + " " + HEALTH_GOALS_READ;
+    private static final Set<String> READ_GRANTS = Set.of(
+            HEALTH_PROFILE_READ, HEALTH_GOALS_READ, CHAT_READ,
+            HEALTH_GOALS_READ + " " + HEALTH_PROFILE_READ);
 
     private final RSAPrivateKey privateKey;
 
@@ -144,8 +149,6 @@ public class DelegationJwtService {
 
                 .require("delegate", delegate)
 
-                .require("scope", HEALTH_PROFILE_READ)
-
                 .clockSkewSeconds(leewaySeconds)
 
                 .build();
@@ -165,6 +168,15 @@ public class DelegationJwtService {
      * 为已经认证的用户签发委托凭证。
      */
     public String issue(Long userId, String sessionId) {
+        return issue(userId, sessionId, HEALTH_PROFILE_READ);
+    }
+
+    // 意图由 Python 判定，聊天请求只委托两项只读权限。
+    public String issueForChat(Long userId, String sessionId) {
+        return issue(userId, sessionId, CHAT_READ);
+    }
+
+    private String issue(Long userId, String sessionId, String scope) {
 
         // 1. 校验可信用户ID
         if (userId == null || userId <= 0) {
@@ -195,7 +207,7 @@ public class DelegationJwtService {
 
                 .claim("delegate", delegate)
 
-                .claim("scope", HEALTH_PROFILE_READ)
+                .claim("scope", scope)
 
                 .issuedAt(Date.from(now))
 
@@ -275,12 +287,16 @@ public class DelegationJwtService {
         // 8. 校验委托凭证唯一标识
         validateJti(claims.getId());
 
-        // 9. 构造可信业务上下文
+        // 9. 仅接受已知只读权限组合，不为旧的单权限凭证提权。
+        String scope = claims.get("scope", String.class);
+        if (scope == null || !READ_GRANTS.contains(scope)) {
+            throw new JwtException("委托权限不合法");
+        }
         return new DelegatedUserContext(
                 userId,
                 sessionId,
                 delegate,
-                HEALTH_PROFILE_READ,
+                scope,
                 claims.getId(),
                 claims.getExpiration().toInstant()
         );

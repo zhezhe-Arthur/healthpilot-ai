@@ -1,5 +1,13 @@
 
 spring:
+  data:
+    redis:
+      url: redis://127.0.0.1:9/0
+      connect-timeout: 3s
+      timeout: 3s
+      repositories:
+        enabled: false
+
   application:
     name: healthpilot-server-test
 
@@ -85,20 +93,6 @@ delegation-jwt:
   expiration-seconds: 180
 
   leeway-seconds: 3
-
-  data:
-    redis:
-      url: ${REDIS_URL:redis://127.0.0.1:6379/0}
-
-      # 建立连接超时时间
-      connect-timeout: 3s
-
-      # Redis命令执行超时时间
-      timeout: 3s
-
-      # 暂不使用Redis Repository
-      repositories:
-        enabled: false
 
 # Java 内部服务JWT防重放配置
 service-replay:

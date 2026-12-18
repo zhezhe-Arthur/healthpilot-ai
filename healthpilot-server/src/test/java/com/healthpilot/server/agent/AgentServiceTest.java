@@ -17,6 +17,10 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.healthpilot.server.agent.service.ConversationService;
+import com.healthpilot.server.agent.service.MessageService;
+import com.healthpilot.server.agent.service.AgentHistoryMapper;
+
 class AgentServiceTest {
 
     private static final String SESSION_ID =
@@ -32,12 +36,13 @@ class AgentServiceTest {
     @BeforeEach
     void setUp() {
 
-        agentClient = mock(
-                AgentClient.class
-        );
+        agentClient = mock(AgentClient.class);
 
         agentService = new AgentService(
-                agentClient
+                agentClient,
+                mock(ConversationService.class),
+                mock(MessageService.class),
+                mock(AgentHistoryMapper.class)
         );
     }
 

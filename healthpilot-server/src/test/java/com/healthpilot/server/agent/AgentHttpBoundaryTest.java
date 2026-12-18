@@ -40,7 +40,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
+import com.healthpilot.server.agent.service.ConversationService;
+import com.healthpilot.server.agent.service.MessageService;
+import com.healthpilot.server.agent.service.AgentHistoryMapper;
 
+import static org.mockito.Mockito.mock;
 
 /**
  * 真实HTTP通信及JWT认证边界测试。
@@ -333,7 +337,7 @@ class AgentHttpBoundaryTest {
 
                 .require("delegate", "healthpilot-agent")
 
-                .require("scope", "health-profile:read")
+                .require("scope", "health-profile:read health-goals:read")
 
                 .build()
 
@@ -449,7 +453,7 @@ class AgentHttpBoundaryTest {
 
         // 8. 验证委托权限范围
         assertEquals(
-                "health-profile:read",
+                "health-profile:read health-goals:read",
                 firstDelegation.get("scope")
         );
 
@@ -599,15 +603,16 @@ class AgentHttpBoundaryTest {
                         "\"adjustment_target\":{\"planId\":1}"
                 );
 
-        var response = new AgentService(client)
-                .chat(
-                        10086L,
-                        SESSION_ID,
-                        new ChatRequest(
-                                "测试",
-                                null
-                        )
-                );
+        var response = new AgentService(
+                client,
+                mock(ConversationService.class),
+                mock(MessageService.class),
+                mock(AgentHistoryMapper.class)
+        ).chat(
+                10086L,
+                SESSION_ID,
+                new ChatRequest("测试", null)
+        );
 
         assertNull(response.data());
 

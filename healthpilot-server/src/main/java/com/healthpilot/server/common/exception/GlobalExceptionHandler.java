@@ -30,7 +30,10 @@ import org.springframework.http.HttpHeaders;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.web.server.ResponseStatusException;
 
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 
 @RestControllerAdvice
@@ -315,5 +318,50 @@ public class GlobalExceptionHandler {
         );
     }
 
+    /**
+     * 处理携带 HTTP 状态码的业务异常。
+     */
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ApiResponse<Void>>
+    handleResponseStatusException(
+            ResponseStatusException exception
+    ) {
+
+        int status = exception.getStatusCode().value();
+
+        String message = exception.getReason();
+
+        if (message == null || message.isBlank()) {
+
+            message = "请求处理失败";
+        }
+
+        return ResponseEntity
+                .status(exception.getStatusCode())
+                .body(
+                        ApiResponse.error(
+                                status,
+                                message
+                        )
+                );
+    }
+
+    /**
+     * 处理请求参数类型转换失败。
+     */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiResponse<Void>> handleArgumentTypeMismatch(
+            MethodArgumentTypeMismatchException exception
+    ) {
+
+        return ResponseEntity
+                .badRequest()
+                .body(
+                        ApiResponse.error(
+                                400,
+                                "请求参数类型不正确"
+                        )
+                );
+    }
 
 }

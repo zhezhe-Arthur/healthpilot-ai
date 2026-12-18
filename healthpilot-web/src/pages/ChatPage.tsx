@@ -11,6 +11,7 @@ import {
 import { useChat } from '../stores/chat';
 import { ErrorNotice } from '../components/Feedback';
 import { SafeMarkdown } from '../components/SafeMarkdown';
+import { PlanPreviewCard } from '../components/PlanPreviewCard';
 
 const shortcuts = [
   {
@@ -108,7 +109,11 @@ export default function ChatPage() {
                 <div className="message-avatar">
                   {item.role === 'assistant' ? '✦' : '我'}
                 </div>
-                <div className="message-body">
+                <div
+                  className={
+                    item.plan ? 'message-body message-plan' : 'message-body'
+                  }
+                >
                   <div className="message-author">
                     {item.role === 'assistant' ? 'HealthPilot' : '你'}
                     {item.status && item.status !== 'READY' && (
@@ -118,8 +123,9 @@ export default function ChatPage() {
                     )}
                   </div>
                   <div className="message-bubble">
+                    {item.plan && <PlanPreviewCard plan={item.plan} />}
                     {item.role === 'assistant' ? (
-                      <SafeMarkdown text={item.text} />
+                      item.text && <SafeMarkdown text={item.text} />
                     ) : (
                       <p>{item.text}</p>
                     )}
@@ -132,7 +138,9 @@ export default function ChatPage() {
         {pending && (
           <div className="thinking" role="status">
             <span className="thinking-dot" />
-            正在认真整理你的问题，请稍候…
+            {/计划|方案/.test(messages.at(-1)?.text ?? '')
+              ? '正在处理计划请求，生成候选计划可能需要一点时间…'
+              : '正在认真整理你的问题，请稍候…'}
           </div>
         )}
         <div ref={bottom} />

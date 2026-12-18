@@ -113,7 +113,7 @@ public class AgentClient {
 
         // 3. 每次请求独立签发绑定登录会话的委托凭证和外层服务JWT
         String delegationToken =
-                delegationJwtService.issue(userId, sessionId);
+                delegationJwtService.issueForChat(userId, sessionId);
 
         String token =
                 serviceJwtIssuer.issue(userId, delegationToken);

@@ -39,6 +39,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Transactional
 class InternalSecurityIntegrationTest {
     static final String PATH = "/internal/api/v1/health-profile";
+    static final String GOALS = "/internal/api/v1/health-goals";
     @Autowired MockMvc mvc;
     @Autowired UserRepository users;
     @Autowired JwtService access;
@@ -100,6 +101,56 @@ class InternalSecurityIntegrationTest {
         mvc.perform(signed(a.grant())).andExpect(status().isOk());
         verify(replay, times(3)).consume(eq("healthpilot-agent"), anyString(), any());
         mvc.perform(get(PATH)).andExpect(status().isUnauthorized());
+    }
+
+    MockHttpServletRequestBuilder goals(String grant) throws Exception {
+        return get(GOALS).header("Authorization", "Bearer " + service(grant))
+                .header("X-User-Delegation", grant);
+    }
+
+    void addGoal(Login user, String title) throws Exception {
+        mvc.perform(post("/api/v1/health-goals").header("Authorization", "Bearer " + user.access())
+                .contentType("application/json").content("""
+                  {"category":"EXERCISE","title":"%s","targetValue":12.5,"targetUnit":"分钟"}
+                  """.formatted(title))).andExpect(status().isCreated());
+    }
+
+    @Test void chatGrantReadsOnlyOwnersActiveGoals() throws Exception {
+        Login a = login(), b = login();
+        String grant = grants.issueForChat(a.id(), a.sid());
+        mvc.perform(goals(grant)).andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+        addGoal(a, "甲目标");
+        addGoal(b, "乙目标");
+        for (String state : List.of("PAUSED", "COMPLETED", "CANCELLED")) {
+            addGoal(a, state);
+            assertEquals(1, db.update("UPDATE health_goals SET status=? WHERE user_id=? AND title=?",
+                    state, a.id(), state));
+        }
+        mvc.perform(goals(grant).param("userId", String.valueOf(b.id())).param("status", "PAUSED"))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", containsString("no-store")))
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].title").value("甲目标"))
+                .andExpect(jsonPath("$.data[0].status").value("ACTIVE"))
+                .andExpect(jsonPath("$.data[0].targetValue").value(12.5))
+                .andExpect(jsonPath("$.data[0].userId").doesNotExist());
+        verify(replay, times(2)).consume(eq("healthpilot-agent"), anyString(), any());
+        sessions.revokeSession(a.sid(), a.id());
+        mvc.perform(goals(grant)).andExpect(status().isUnauthorized());
+    }
+
+    @Test void goalEndpointRequiresServiceAndSeparateReadScope() throws Exception {
+        Login user = login();
+        String grant = grants.issueForChat(user.id(), user.sid());
+        mvc.perform(get(GOALS).header("Authorization", "Bearer " + user.access())
+                .header("X-User-Delegation", grant)).andExpect(status().isUnauthorized());
+        mvc.perform(goals(user.grant())).andExpect(status().isForbidden());
+        mvc.perform(post(GOALS).header("Authorization", "Bearer " + service(grant))
+                .header("X-User-Delegation", grant)).andExpect(status().isForbidden());
+        doReturn(new InternalAuthenticationContext("agent", user.id(), user.sid(),
+                "health-goals:read", "s", Instant.MAX, "d", Instant.MAX))
+                .when(authenticator).authenticate(anyString(), anyString());
+        mvc.perform(signed(grant)).andExpect(status().isForbidden());
+        mvc.perform(goals(grant)).andExpect(status().isOk());
     }
 
     @Test void business404Stays404() throws Exception {

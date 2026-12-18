@@ -1,0 +1,464 @@
+{
+  "date": "2026-12-17",
+  "baseline": "e9a7958",
+  "notes": [
+    "planHTTP and authHTTP used isolated test users and mock model responses. Vite proxied public HTTP requests.",
+    "liveFirst returned READY. The instrumentation missed httpx2. The model generation count is known, the HTTP count is unknown. The recorded line refers to the initial harness.",
+    "liveRepeat observed both HTTP clients. No production accounts, request bodies, responses or credentials are included."
+  ],
+  "planHTTP": {
+    "mode": "http-mock-guard",
+    "topLevelChats": 5,
+    "elapsed": 12.937,
+    "records": [
+      {
+        "case": "E01",
+        "java": 200,
+        "agent": 200,
+        "redis": true,
+        "vite": true
+      },
+      {
+        "case": "validation-redaction",
+        "http": 422,
+        "redacted": true
+      },
+      {
+        "case": "register-plan",
+        "register": 201,
+        "login": 200
+      },
+      {
+        "case": "T02-trace",
+        "calls": {
+          "mock_input": 1,
+          "profile": 1
+        },
+        "seconds": 0.828
+      },
+      {
+        "case": "T02",
+        "status": "REVIEW",
+        "intent": "GENERATE_PLAN",
+        "http": 200
+      },
+      {
+        "case": "T03-trace",
+        "calls": {
+          "mock_input": 1,
+          "profile": 1,
+          "goals": 1
+        },
+        "seconds": 0.062
+      },
+      {
+        "case": "T03",
+        "status": "REVIEW",
+        "intent": "GENERATE_PLAN",
+        "http": 200
+      },
+      {
+        "case": "T04",
+        "wrongScope": [
+          403,
+          403
+        ],
+        "userJwtHttp": 401
+      },
+      {
+        "case": "other-plan-user",
+        "register": 201,
+        "login": 200
+      },
+      {
+        "case": "T05",
+        "isolated": true,
+        "mismatched": 401
+      },
+      {
+        "case": "T06",
+        "expiredDelegation": 401
+      },
+      {
+        "case": "T07",
+        "first": 200,
+        "replay": 401,
+        "noStore": true
+      },
+      {
+        "case": "T01-trace",
+        "calls": {
+          "mock_input": 2,
+          "profile": 1,
+          "goals": 1,
+          "mock_weekly": 1,
+          "mock_output": 1
+        },
+        "seconds": 0.062
+      },
+      {
+        "case": "T01",
+        "status": "READY",
+        "intent": "GENERATE_PLAN",
+        "http": 200
+      },
+      {
+        "case": "T01-draft",
+        "count": 1,
+        "categories": [
+          "BODY"
+        ],
+        "start": "2026-12-21",
+        "verified": true
+      },
+      {
+        "case": "T10-trace",
+        "calls": {
+          "mock_input": 2,
+          "profile": 1,
+          "goals": 1,
+          "mock_weekly": 1,
+          "mock_output": 1
+        },
+        "seconds": 0.062
+      },
+      {
+        "case": "T10",
+        "status": "READY",
+        "intent": "GENERATE_PLAN",
+        "http": 200
+      },
+      {
+        "case": "T10-draft",
+        "count": 1,
+        "categories": [
+          "BODY"
+        ],
+        "start": "2026-12-21",
+        "verified": true
+      },
+      {
+        "case": "T11-T19-trace",
+        "calls": {
+          "mock_input": 2,
+          "profile": 1,
+          "goals": 1,
+          "mock_weekly": 1,
+          "mock_output": 1
+        },
+        "seconds": 0.046
+      },
+      {
+        "case": "T11-T19",
+        "status": "READY",
+        "intent": "GENERATE_PLAN",
+        "http": 200
+      },
+      {
+        "case": "T11-T19-draft",
+        "count": 1,
+        "categories": [
+          "BODY"
+        ],
+        "start": "2026-12-21",
+        "verified": true
+      },
+      {
+        "case": "T20",
+        "before": 0,
+        "after": 0
+      }
+    ]
+  },
+  "liveFirst": {
+    "mode": "live",
+    "topLevelChats": 1,
+    "elapsed": 33.235,
+    "records": [
+      {
+        "case": "health",
+        "java": 200,
+        "agent": 200,
+        "redis": true,
+        "vite": true
+      },
+      {
+        "case": "T01-trace",
+        "calls": {
+          "guard_input_PASS": 2,
+          "profile": 1,
+          "goals": 1,
+          "model_generate": 12,
+          "skill_file": 15,
+          "weekly_skill": 1,
+          "guard_output_PASS": 1
+        },
+        "seconds": 22.469
+      },
+      {
+        "case": "T01",
+        "status": "READY",
+        "intent": "GENERATE_PLAN",
+        "http": 200
+      },
+      {
+        "case": "T20",
+        "before": 0,
+        "after": 0
+      },
+      {
+        "case": "T01",
+        "passed": false,
+        "error": "AssertionError",
+        "line": 510
+      }
+    ]
+  },
+  "liveRepeat": {
+    "mode": "live",
+    "topLevelChats": 1,
+    "elapsed": 30.218,
+    "records": [
+      {
+        "case": "health",
+        "java": 200,
+        "agent": 200,
+        "redis": true,
+        "vite": true
+      },
+      {
+        "case": "T01-trace",
+        "calls": {
+          "guard_input_PASS": 2,
+          "profile": 1,
+          "goals": 1,
+          "model_generate": 13,
+          "deepseek": 13,
+          "skill_file": 15,
+          "weekly_skill": 1,
+          "guard_output_PASS": 1
+        },
+        "seconds": 16.421
+      },
+      {
+        "case": "T01",
+        "status": "READY",
+        "intent": "GENERATE_PLAN",
+        "http": 200
+      },
+      {
+        "case": "T01-draft",
+        "count": 9,
+        "categories": [
+          "BODY",
+          "DIET",
+          "GOAL",
+          "SLEEP"
+        ],
+        "start": "2026-12-21",
+        "verified": true
+      },
+      {
+        "case": "T20",
+        "before": 0,
+        "after": 0
+      }
+    ]
+  },
+  "authHTTP": {
+    "mode": "http-mock-guard",
+    "topLevelChats": 8,
+    "elapsed": 17.172,
+    "records": [
+      {
+        "case": "E01",
+        "java": 200,
+        "agent": 200,
+        "redis": true,
+        "vite": true
+      },
+      {
+        "case": "validation-redaction",
+        "http": 422,
+        "redacted": true
+      },
+      {
+        "case": "E02",
+        "register": 201,
+        "login": 200
+      },
+      {
+        "case": "E03",
+        "register": 201,
+        "login": 200
+      },
+      {
+        "case": "setup-empty",
+        "register": 201,
+        "login": 200
+      },
+      {
+        "case": "E04",
+        "http": 201
+      },
+      {
+        "case": "E05",
+        "http": 201
+      },
+      {
+        "case": "E06",
+        "http": 200,
+        "status": "READY",
+        "intent": "QUERY_PROFILE",
+        "passed": true,
+        "sameThread": false,
+        "calls": {
+          "mock_input": 1,
+          "profile": 1,
+          "mock_output": 1
+        },
+        "seconds": 0.578
+      },
+      {
+        "case": "E07",
+        "http": 200,
+        "status": "READY",
+        "intent": "QUERY_PROFILE",
+        "passed": true,
+        "sameThread": false,
+        "calls": {
+          "mock_input": 1,
+          "profile": 1,
+          "mock_output": 1
+        },
+        "seconds": 0.063
+      },
+      {
+        "case": "E24",
+        "http": 200,
+        "status": "REVIEW",
+        "intent": "QUERY_PROFILE",
+        "passed": true,
+        "sameThread": false,
+        "calls": {
+          "mock_input": 1,
+          "profile": 1
+        },
+        "seconds": 0.046
+      },
+      {
+        "case": "E25",
+        "http": 200,
+        "status": "READY",
+        "intent": "GREETING",
+        "passed": true,
+        "sameThread": false,
+        "calls": {
+          "mock_input": 1
+        },
+        "seconds": 0.047
+      },
+      {
+        "case": "E23",
+        "http": 200,
+        "status": "READY",
+        "intent": "QUERY_PROFILE",
+        "passed": true,
+        "sameThread": false,
+        "calls": {
+          "mock_input": 1,
+          "profile": 1,
+          "mock_output": 1
+        },
+        "seconds": 0.078
+      },
+      {
+        "case": "E22",
+        "http": [
+          200,
+          200
+        ],
+        "isolated": true
+      },
+      {
+        "case": "E08",
+        "http": 401
+      },
+      {
+        "case": "E09",
+        "http": 200,
+        "dto": true,
+        "noStore": true,
+        "heightType": "float",
+        "localTime": true
+      },
+      {
+        "case": "E10",
+        "http": 401
+      },
+      {
+        "case": "E11",
+        "http": 200,
+        "dto": true,
+        "noStore": true,
+        "heightType": "float",
+        "localTime": true
+      },
+      {
+        "case": "E12",
+        "http": 401
+      },
+      {
+        "case": "E13",
+        "http": 401
+      },
+      {
+        "case": "E14",
+        "http": 401
+      },
+      {
+        "case": "E15",
+        "http": 200
+      },
+      {
+        "case": "E16",
+        "http": 401
+      },
+      {
+        "case": "E17",
+        "http": 200,
+        "status": "READY",
+        "intent": "QUERY_PROFILE",
+        "passed": true,
+        "sameThread": false,
+        "calls": {
+          "mock_input": 1,
+          "profile": 1,
+          "mock_output": 1
+        },
+        "seconds": 0.031
+      },
+      {
+        "case": "E21",
+        "accepted": 1,
+        "rejected": 9
+      },
+      {
+        "case": "E18",
+        "http": 503
+      },
+      {
+        "case": "E19",
+        "http": 503
+      },
+      {
+        "case": "E20",
+        "http": 200,
+        "dto": true,
+        "noStore": true,
+        "heightType": "float",
+        "localTime": true
+      }
+    ]
+  }
+}

@@ -215,8 +215,10 @@ class LoginGuardTest {
                 SELECT COUNT(*)
                 FROM auth_login_audit
                 WHERE event_type = 'LOGIN_SUCCESS'
+                  AND user_id = ?
                 """,
-                Integer.class
+                Integer.class,
+                userRepository.findByEmail(email).orElseThrow().getId()
         );
 
         assertEquals(1, successEvents);

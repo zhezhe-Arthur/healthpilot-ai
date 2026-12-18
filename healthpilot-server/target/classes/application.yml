@@ -1,5 +1,13 @@
 
 spring:
+  data:
+    redis:
+      url: ${REDIS_URL:redis://127.0.0.1:6379/0}
+      connect-timeout: 3s
+      timeout: 3s
+      repositories:
+        enabled: false
+
   application:
     name: healthpilot-server
 
@@ -93,22 +101,13 @@ delegation-jwt:
 
   leeway-seconds: 3
 
-  # 原有 application、datasource、jpa、flyway 配置保留
-
-  data:
-    redis:
-      url: ${REDIS_URL:redis://127.0.0.1:6379/0}
-
-      # 建立连接超时时间
-      connect-timeout: 3s
-
-      # Redis命令执行超时时间
-      timeout: 3s
-
-      # 暂不使用Redis Repository
-      repositories:
-        enabled: false
-
 # Java 内部服务JWT防重放配置
 service-replay:
   key-prefix: healthpilot:v1:security:java-inbound-replay
+
+jpa:
+  open-in-view: false
+  hibernate:
+    ddl-auto: validate
+  properties:
+    hibernate.type.json_format_mapper: jackson3

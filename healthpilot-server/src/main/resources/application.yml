@@ -104,3 +104,10 @@ delegation-jwt:
 # Java 内部服务JWT防重放配置
 service-replay:
   key-prefix: healthpilot:v1:security:java-inbound-replay
+
+jpa:
+  open-in-view: false
+  hibernate:
+    ddl-auto: validate
+  properties:
+    hibernate.type.json_format_mapper: jackson3

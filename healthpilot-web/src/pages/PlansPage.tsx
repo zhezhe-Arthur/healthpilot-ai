@@ -58,7 +58,7 @@ export default function PlansPage() {
         type="info"
         showIcon
         title="当前展示已保存的计划"
-        description="AI 自动生成并保存计划的业务工具尚未接入。本页支持查看和确认已有草稿；已确认计划不可覆盖，不提供每日打卡。"
+        description="在 AI 健康助手中发送“规划健康计划”可以预览候选计划。聊天预览不会自动保存到这里。本页可查看和确认已有草稿，已确认计划不可覆盖。"
       />
       <ErrorNotice error={error || state.error} retry={state.reload} />
       {state.loading ? (

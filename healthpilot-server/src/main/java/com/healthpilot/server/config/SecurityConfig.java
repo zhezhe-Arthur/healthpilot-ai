@@ -106,6 +106,8 @@ public class SecurityConfig {
 
                                 "SCOPE_" + DelegationJwtService.HEALTH_PROFILE_READ
                         )
+                        .requestMatchers(HttpMethod.GET, "/internal/api/v1/health-goals")
+                        .hasAuthority("SCOPE_" + DelegationJwtService.HEALTH_GOALS_READ)
 
                         // 未明确授权的内部接口全部禁止访问
                         .anyRequest().denyAll()

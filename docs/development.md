@@ -1,6 +1,6 @@
 # HealthPilot AI 开发手册
 
-> v1.14 · 2026-12-16
+> v1.15 · 2026-12-17
 > 范围：第一章 Server（Java 服务）；第二章 Docker（WSL2、Docker Desktop、OpenSandbox）；第三章 HealthPilot-agent（Python AI 服务）；第四章 HealthPilot-web（React 用户端）
 > 本手册记录**项目开发架构、设计约束、实现状态及技术原理**。日常启动与故障处理见《HealthPilot AI 运行手册》。
 
@@ -63,7 +63,7 @@ Python FastAPI + DeepAgents（当前:8000，基础聊天已联调）
 | 01–03 | 用户注册、登录、JWT、刷新令牌及安全机制 | 已实现 |
 | 04 | 健康画像、健康目标、每周健康评估及快照 | 已实现 |
 | 05-1 / 05-2 | 七天计划草稿、查询、确认及冲突控制 | 已实现并验证 |
-| 05-3 | Python Agent 自动生成计划 | 尚未与 Java 联调 |
+| 05-3 | 用户发起七天计划生成 | 已联调画像、目标、结构化生成和聊天预览。定时生成、候选保存及确认待接入 |
 
 七天计划的核心状态：
 
@@ -129,12 +129,12 @@ mvn package
 
 ### 1.7 Java 与 Python Agent 的边界
 
-基础聊天于 2026-12-10 完成 RS256 服务认证和真实 HTTP 联调（见 3.14 节）。2026-12-16 新增当前用户画像只读查询，见 1.8、1.9 节。下列目标、反馈和计划保存仍需分阶段接入。
+基础聊天于 2026-12-10 完成 RS256 服务认证和真实 HTTP 联调（见 3.14 节）。2026-12-16 新增当前用户画像只读查询。12 月 17 日接入进行中的目标及候选计划预览。反馈和聊天候选保存仍待接入。
 
-- Java 查询并整理授权用户的健康画像、目标、每周反馈，把必要数据传给 Agent 服务。
+- Java 在独立鉴权的内部 GET 中提供画像及进行中的目标，Python 在识别生成意图后回调获取。
 - Python Runtime 分别调用 Health Agent 与 Weekly Plan Agent，按需读取六个 Skills；具体边界见第三章。
-- 计划 Agent 输出按 Pydantic 约束的内部七天计划，Runtime 校验后显式转换为 Java 草稿 DTO；授权业务数据工具仍待接入。
-- Java 再次校验输出字段、权限及业务规则，保存为 `DRAFT`；用户确认后才进入 `CONFIRMED`。
+- 计划 Agent 输出结构化七天计划，Runtime 校验后显式转换为 Java 草稿 DTO，聊天仅展示预览。
+- 现有 Java 草稿接口校验字段、权限和业务规则。只有单独保存的 `DRAFT` 才能由用户确认并转为 `CONFIRMED`。
 - Guardrails 覆盖输入检查、高风险健康建议控制、可用工具限制、输出结构校验。OpenSandbox 仅在确有隔离执行需求时使用，不能直接挂载数据库凭据。
 
 ### 1.8 委托授权与登录会话绑定（2026-12-16）
@@ -142,7 +142,7 @@ mvn package
 Java 端已实现委托签发和内部请求认证。浏览器仍只提交消息和可选的 `threadId`。登录会话可包含多个对话，撤销登录会话会影响该会话下所有委托的后续认证。
 
 1. `AgentController` 从 Spring Security 的 `AuthenticatedUser` 获取用户 ID 和登录会话 ID，经 `AgentService` 显式传给 `AgentClient`。客户端逐次签发委托 JWT，将其放入外层服务 JWT 的 `delegation_token`，不写入聊天请求体。
-2. 委托 JWT 的 `sub` 标识用户，`sid` 绑定登录会话，签发和验签都要求标准小写 UUID4。当前授权对象为 `healthpilot-agent`，范围为 `health-profile:read`，有效期 180 秒。旧版缺少 `sid` 的委托无法通过校验。
+2. 委托 JWT 的 `sub` 标识用户，`sid` 绑定登录会话，签发和验签都要求标准小写 UUID4。授权对象为 `healthpilot-agent`，有效期 180 秒。旧版缺少 `sid` 的委托无法通过校验。画像单权限凭证仍可用，聊天委托的两项只读权限见 1.10 节。
 3. Python 回调 Java 时，`InternalServiceAuthenticator` 验证服务 JWT、委托摘要绑定、委托 JWT 和服务身份匹配关系。随后调用 `SessionService.isSessionActive(sid, userId)`，实时查询 MySQL 的 `auth_sessions`，核对归属、撤销状态和有效期。
 4. 会话有效后，Redis 原子消费本次回调的服务 JWT `jti`。在创建认证上下文前再次检查两份凭证的到期时间，此时不再使用 3 秒时钟容差。登录会话检查之后发生的退出不会自动取消已在执行的请求。
 
@@ -150,13 +150,19 @@ Java 端已实现委托签发和内部请求认证。浏览器仍只提交消息
 
 ### 1.9 双向服务认证与当前用户健康画像（2026-12-16）
 
-当前仅放行具有 `health-profile:read` 权限的内部 `GET /internal/api/v1/health-profile`。Spring Security 按路径分离用户和服务过滤链。内部控制器从认证上下文获取用户 ID，响应禁止缓存。浏览器始终通过 Java 的 `POST /api/v1/agent/chat` 发起聊天。
+画像接口 `GET /internal/api/v1/health-profile` 要求 `health-profile:read`。Spring Security 按路径分离用户和服务过滤链。内部控制器从认证上下文获取用户 ID，响应禁止缓存。浏览器始终通过 Java 的 `POST /api/v1/agent/chat` 发起聊天。
 
 1. Python 验证 Java 外层 JWT。携带委托时，再用同一 Java 公钥验证内层 RS256 签名、签发方、接收方、授权服务和用户一致性。旧式服务 JWT 可用于原有聊天，无法授权反向查询。通过防重放、限流和会话归属检查后，API 才组装本次请求的 `BusinessRequestContext`。
-2. Runtime 在会话锁内先审查输入。仅 `QUERY_PROFILE` 调用共享 `JavaBusinessClient` 的固定只读方法。每次回调独立签发 Python 服务 JWT，凭证摘要绑定本次委托，HTTP 请求头按次构造。Java 继续执行 1.8 节的会话撤销、防重放和到期检查。
+2. Runtime 在会话锁内先审查输入。`QUERY_PROFILE` 直接查询画像，`GENERATE_PLAN` 另按 3.16 节组装参数。每次回调独立签发 Python 服务 JWT，凭证摘要绑定本次委托，HTTP 请求头按次构造。Java 继续执行 1.8 节的会话撤销、防重放和到期检查。
 3. Python 校验画像 DTO，按固定模板转义用户输入并审查输出。成功返回 `READY` 和 Markdown 字符串。未建画像时提示补充资料，依赖异常时返回 `REVIEW`，拒绝或待审结果不携带业务数据。查询不调用 Health Agent，不推进 Checkpoint，不把委托放入模型或记忆。配置远程安全审查时，输出审查仍可能把画像正文发送到远程服务。
 
 全量回归通过 Java 202 项、Python 离线 1040 项和 Redis 37 项、React 63 项。真实模型单独限额 6 次。测试隔离、故障注入、验证范围及剩余风险见[双向认证验收报告](reports/bidirectional-service-auth-acceptance-2026-12-16.md)。本轮没有开发 Agent Tools、HITL、SSE 或长期记忆。
+
+### 1.10 计划生成的只读委托（2026-12-17）
+
+Java 在意图识别之前为每次聊天签发带 `health-profile:read health-goals:read` 的短期委托。Java 验签后只接受两个已知只读权限的单项或无重复组合，每个 GET 独立鉴权。旧画像单权限令牌不能读取目标。其他内部路径和写方法继续拒绝。
+
+新增 `GET /internal/api/v1/health-goals`，要求 `health-goals:read`。控制器从内部认证上下文取得用户，调用 `getMyGoals(userId, ACTIVE)`，按原始 `HealthGoalResponse` 返回列表，空列表表示没有进行中的目标。响应使用 `Cache-Control: no-store`。现有目标表没有单独的确认字段。手动保存且状态为 ACTIVE 即作为有效目标，目标日期仍是期望达成日期，不触发自动过期。无数据库迁移。
 
 ---
 
@@ -323,7 +329,7 @@ run_weekly_plan 接收 WeeklyPlanRequest 或符合其结构的字典，替代旧
 |---|---|
 | mode | MANUAL / AUTO_WITH_FEEDBACK / AUTO_NO_FEEDBACK |
 | operation | GENERATE / ADJUST；省略时默认为 GENERATE，兼容原有生成调用 |
-| weekStartDate | 调用方指定的目标周一，不从自然语言推测 |
+| weekStartDate | 调用方指定的目标周一。聊天生成由服务端按 3.16 节计算，模型不得更改 |
 | confirmedProfile | 经调用方授权取得的已确认画像，未知字段留空 |
 | healthGoals | 已确认目标对象列表 |
 | userText | 用户补充要求，不能覆盖业务模式或目标周 |
@@ -504,7 +510,7 @@ Mock Agent 单元测试显式使用 tests/shared/safety_fixtures.py 隔离新增
 
 验收基于本地 HEAD `96e80a0`，同时覆盖新增 OUT_OF_SCOPE 及 Chat API。本次修复保持同步 Chat Runtime、双 Agent、L1/L2、现有安全策略及内存 Checkpointer，不引入 Redis、多 Worker、消息队列或数据库持久化。
 
-**接口与架构。** `ChatRequest` 仅接受 message（去首尾空白后1—12000字符）、可选 thread_id（去空白后1—128字符），禁止额外字段。客户端不能注入计划、历史、模型或跳过安全审查参数。`ChatResponse` 暴露 status、thread_id、intent、data、messages、memory_candidates、adjustment_target，不暴露内部 RouteResult。业务 REVIEW / REJECT 使用 HTTP 200，且 Adapter 清空 data、候选记忆及调整目标；请求校验失败 HTTP 422，未处理的内部异常 HTTP 500 并隐藏详情。调用方须检查业务 status，不能只检查 HTTP 200。Chat API 没有可信计划参数，因此生成/调整计划仍返回 REVIEW，不能把该接口视为计划保存入口。
+**接口与架构。** `ChatRequest` 仅接受 message（去首尾空白后1—12000字符）、可选 thread_id（去空白后1—128字符），禁止额外字段。客户端不能注入计划、历史、模型或跳过安全审查参数。`ChatResponse` 暴露 status、thread_id、intent、data、messages、memory_candidates、adjustment_target，不暴露内部 RouteResult。业务 REVIEW / REJECT 使用 HTTP 200，且 Adapter 清空 data、候选记忆及调整目标；请求校验失败 HTTP 422，未处理的内部异常 HTTP 500 并隐藏详情。调用方须检查业务 status，不能只检查 HTTP 200。2026-12-17 起聊天生成可从可信上下文补齐参数。聊天调整仍需明确的目标草稿与版本，聊天接口不会保存计划。
 
 ```text
 POST /api/v1/agent/chat → AnyIO 同步工作线程 → run_request → 会话 RLock
@@ -607,6 +613,16 @@ Python **976收集、949通过、0失败/错误/跳过、27项live排除，15.97
 清单已完成 JSON 解析、ID 唯一性、目录覆盖及引用文件检查；未新增运行时加载代码。后续加载器应处理未知版本、缺失文件、暂停/未核对状态和不适用人群。新增或修改资料包时同步更新清单及 condition-index；当前未自动执行这些准入校验。
 
 
+### 3.16 从聊天生成候选周计划（2026-12-17）
+
+1. `ChatRequest` 仍只接收问题和可选会话 ID。认证、限流和会话归属检查沿用原顺序。会话锁内先审查用户输入，明确的“规划健康计划”命中 L1，纯否定直接取消。仅 `GENERATE_PLAN` 且内部调用未提供请求时执行 `build_plan_request`。
+2. `BusinessRequestContext` 通过共享 HTTP 客户端先读画像，再读本人进行中的目标。每个 GET 使用全新的服务 JWT。两个响应均有 64 KiB 上限，校验 Java 信封及字段。缺画像、没有有效目标、日期不明确、授权或依赖异常均停止并返回具体提示。业务字段来自本轮查询，不读候选记忆，不复用上轮快照。
+3. 以画像时区的当地日历为准。未指定时取下一个自然周一，周一当天也加七天。支持本周、这周、下周、下下周及本周起的 ISO 周一。识别到冲突或不支持的日期时要求重发完整请求。Windows 使用 `tzdata`。该解析器仅覆盖部分日期表达。
+4. 固定 `MANUAL / GENERATE`，保留用户原文，反馈、历史计划及目标草稿均为空。只选取画像、目标所需字段，排除记录 ID、版本和凭证。模型服务和安全审查服务会收到所选健康资料。原有显式请求及同周调整仍遵守 3.3 节，不允许从聊天指定操作或授权。
+5. 沿用 Weekly Plan Agent、Skills、完整 JSON 输入审查和结构化输出审查。检查请求日期、七天覆盖、唯一排序、类别、数量和单位后才通过 `to_java_draft` 返回。无候选计划保存、确认、自动调整或计划 Checkpoint 提交。
+
+详见[验收报告](reports/plan-generation-2026-12-17.md)。两个 GET 不在同一数据库事务中，读取期间的并发修改可能产生跨版本组合。后续确认和写入仍需复核归属、资料版本、幂等与安全边界。
+
 ## 第四章 HealthPilot-web（React 用户端）
 
 ### 4.1 已实现的架构与页面（2026-12-11）
@@ -661,3 +677,7 @@ Access / Refresh Token 仅在内存；刷新网页需要重新登录。并行 40
 ### 4.7 本机手动测试账号（2026-12-15）
 
 本机开发库 `healthpilot_db.users` 已通过 Java 注册服务创建三个普通账号。A 用于业务主流程，B 用于用户隔离，C 备用。创建时未填充健康资料。使用本机临时 Java 实例逐个验证了登录、受保护的目标列表读取、无画像状态、退出和旧凭证失效。详见 [手动测试流程](testing/手动测试流程-2026-12-11.md)。账号只存在于本机开发库，项目启动和数据库迁移不会自动创建它们。本次未验证前端或模型。
+
+### 4.8 聊天中的候选计划预览（2026-12-17）
+
+只有 `READY`、`GENERATE_PLAN` 和完整的 Java 草稿结构同时满足时，才按日期、分类、行动和目标数量展示预览。卡片使用服务端日期，按七个日历日展开，未返回的类别不补造任务。无保存或确认按钮。页面刷新或新建对话后预览消失。其他业务继续使用原有文本和错误处理，非法计划不给出原始 JSON。见[人工验收流程](testing/健康计划生成验收-2026-12-17.md)。

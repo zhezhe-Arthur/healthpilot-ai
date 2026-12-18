@@ -25,7 +25,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.Enumeration;
-import java.util.List;
+import java.util.Arrays;
 
 
 /**
@@ -107,12 +107,9 @@ public class InternalServiceAuthenticationFilter
         }
 
         // 4. 将Scope转换为Spring Security权限
-        var authorities = List.of(
-
-                new SimpleGrantedAuthority(
-                        "SCOPE_" + authenticationContext.scope()
-                )
-        );
+        var authorities = Arrays.stream(authenticationContext.scope().split(" "))
+                .map(scope -> new SimpleGrantedAuthority("SCOPE_" + scope))
+                .toList();
 
         // 5. 创建Spring Security认证对象
         var authentication =

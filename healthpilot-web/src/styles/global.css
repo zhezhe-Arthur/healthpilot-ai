@@ -859,6 +859,91 @@ nav a.active {
   line-height: 1.9;
   overflow-wrap: anywhere;
 }
+.message-plan {
+  width: 100%;
+}
+.preview-heading,
+.preview-line,
+.preview-days {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+}
+.preview-heading h2 {
+  color: #234939;
+  font-size: 18px;
+  margin: 0;
+}
+.preview-heading > span {
+  font-size: 12px;
+  color: #865a14;
+  background: #fff4d9;
+  padding: 2px 10px;
+  border-radius: 12px;
+}
+.preview-range,
+.preview-days {
+  color: #52685e;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.preview-section {
+  --accent: #317455;
+  border-top: 1px solid #e4ece6;
+  padding-top: 12px;
+  margin-top: 14px;
+}
+.preview-SLEEP {
+  --accent: #515d99;
+}
+.preview-DIET {
+  --accent: #92501d;
+}
+.preview-MENTAL {
+  --accent: #80547e;
+}
+.preview-section h3 {
+  color: var(--accent);
+  margin: 0;
+  font-size: 13px;
+}
+.preview-section h3::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  margin-right: 7px;
+}
+.preview-line > span {
+  color: var(--accent);
+  font-weight: 600;
+}
+.preview-task + .preview-task {
+  margin-top: 10px;
+}
+.preview-days {
+  justify-content: flex-start;
+  gap: 4px;
+  margin-top: 4px;
+}
+.preview-days time {
+  background: #f3f7f4;
+  font-size: 12px;
+  border-radius: 6px;
+  padding: 2px 7px;
+}
+.preview-note {
+  background: #eef6f1;
+  color: #375e4e;
+  border-radius: 8px;
+  padding: 9px 12px;
+  margin: 16px 0 0;
+  font-size: 12px;
+}
 .message-user .message-bubble {
   background: #e5eee7;
   border: none;

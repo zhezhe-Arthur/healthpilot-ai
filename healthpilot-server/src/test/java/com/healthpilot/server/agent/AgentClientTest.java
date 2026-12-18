@@ -86,7 +86,7 @@ class AgentClientTest {
                 mock(DelegationJwtService.class);
 
         // 5. 设置委托JWT模拟返回值
-        when(delegationJwtService.issue(10086L, SESSION_ID))
+        when(delegationJwtService.issueForChat(10086L, SESSION_ID))
                 .thenReturn(DELEGATION_TOKEN);
 
         // 6. 设置服务JWT模拟返回值
@@ -164,7 +164,7 @@ class AgentClientTest {
         );
 
         order.verify(delegationJwtService)
-                .issue(10086L, SESSION_ID);
+                .issueForChat(10086L, SESSION_ID);
 
         order.verify(jwtIssuer)
                 .issue(
@@ -181,7 +181,7 @@ class AgentClientTest {
     @Test
     void shouldIssueNewTokenForEveryRequest() {
 
-        when(delegationJwtService.issue(10086L, SESSION_ID))
+        when(delegationJwtService.issueForChat(10086L, SESSION_ID))
                 .thenReturn(
                         "delegation-a",
                         "delegation-b"
@@ -247,7 +247,7 @@ class AgentClientTest {
         verify(
                 delegationJwtService,
                 times(2)
-        ).issue(10086L, SESSION_ID);
+        ).issueForChat(10086L, SESSION_ID);
 
         // 验证服务JWT绑定各自的委托凭证
         verify(jwtIssuer).issue(

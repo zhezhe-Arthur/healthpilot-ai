@@ -1,1 +1,10 @@
 com\healthpilot\server\healthplan\AgentPlanContractTest.class
+com\healthpilot\server\auth\InternalServiceAuthenticatorTest.class
+com\healthpilot\server\auth\RedisReplayProtectionTest.class
+com\healthpilot\server\agent\AgentPersistenceModuleTest$TestConfig.class
+com\healthpilot\server\auth\SignedCredentialTest.class
+com\healthpilot\server\agent\AgentPersistenceModuleTest.class
+com\healthpilot\server\agent\AgentTransportConfigTest.class
+com\healthpilot\server\auth\InternalSecurityIntegrationTest$Login.class
+com\healthpilot\server\auth\InternalServiceAuthenticationFilterTest.class
+com\healthpilot\server\auth\InternalSecurityIntegrationTest.class

@@ -172,6 +172,7 @@ it('plan detail renders scheduled weekdays and confirms with the exact version',
     </App>,
   );
   await screen.findByText('周一 · 周三 · 周五');
+  expect(screen.getByText(/聊天预览不会自动保存到这里/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '确认七天计划' }));
   fireEvent.click(await screen.findByRole('button', { name: '确认计划' }));
   await waitFor(() => expect(body).toEqual({ version: 3 }));

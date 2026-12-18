@@ -147,6 +147,14 @@ class SignedCredentialTest {
         assertThrows(JwtException.class, () -> verifyDelegation(wrong));
     }
 
+    @ParameterizedTest @ValueSource(strings={"health-goals:write", "health-profile:read health-goals:write",
+            "health-goals:read health-goals:read", "health-goals:read ", "health-profile:read  health-goals:read"})
+    void unexpectedOrDuplicateScope(String scope) {
+        var payload = claims(false);
+        payload.put("scope", scope);
+        assertThrows(JwtException.class, () -> verifyDelegation(sign(payload, java)));
+    }
+
     @ParameterizedTest @ValueSource(strings={"0","-1","01","9223372036854775808"})
     void invalidUser(String subject) {
         var payload = claims(false);
