@@ -100,3 +100,35 @@ export interface Assessment {
   feedback: Feedback & { id: number; version: number };
   healthSnapshot: Metrics & Profile;
 }
+
+export interface ConversationSummary {
+  threadId: string;
+  title: string;
+  lastMessageAt: string | null;
+  createdAt: string;
+}
+export interface ConversationDetail extends ConversationSummary {
+  status: 'ACTIVE' | 'DELETED';
+  updatedAt: string;
+}
+export interface ConversationList {
+  conversations: ConversationSummary[];
+  page: number;
+  size: number;
+  hasNext: boolean;
+}
+export interface HistoryMessage {
+  id: string;
+  role: 'USER' | 'ASSISTANT';
+  content: string;
+  intent: string | null;
+  responseStatus: ChatResponse['status'] | null;
+  responsePayload: unknown;
+  createdAt: string;
+}
+export interface MessagePage {
+  threadId: string;
+  messages: HistoryMessage[];
+  hasNext: boolean;
+  nextBeforeId: string | null;
+}

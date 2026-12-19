@@ -6,7 +6,7 @@ import {
   waitFor,
 } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { AxiosError } from 'axios';
+import { AxiosError, type AxiosAdapter } from 'axios';
 import { useChat } from '../stores/chat';
 import { transport } from '../api/client';
 import ChatPage from '../pages/ChatPage';
@@ -23,6 +23,18 @@ const answer: ChatResponse = {
   memoryCandidates: [],
   adjustmentTarget: null,
 };
+
+function renderChat() {
+  const adapter = transport.defaults.adapter as AxiosAdapter;
+  transport.defaults.adapter = (config) => {
+    if (config.url === '/v1/agent/conversations')
+      return Promise.resolve(
+        reply(config, { conversations: [], page: 0, size: 20, hasNext: false }),
+      );
+    return adapter(config);
+  };
+  return render(<ChatPage />);
+}
 
 const candidate = {
   weekStartDate: '2026-12-28',
@@ -48,7 +60,7 @@ describe('candidate plan', () => {
       return reply(config, { ...generated, messages: ['请核对安排'] });
     });
     transport.defaults.adapter = adapter;
-    render(<ChatPage />);
+    renderChat();
     fireEvent.change(screen.getByLabelText('向健康助手提问'), {
       target: { value: '规划健康计划' },
     });
@@ -93,7 +105,7 @@ describe('candidate plan', () => {
     transport.defaults.adapter = async (config) =>
       reply(config, { ...generated, status, messages: [message] });
     await useChat.getState().send('规划健康计划');
-    render(<ChatPage />);
+    renderChat();
     expect(screen.getByText(message)).toBeInTheDocument();
     expect(screen.queryByLabelText('候选健康计划')).toBeNull();
     expect(JSON.stringify(useChat.getState().messages)).not.toContain(
@@ -145,7 +157,7 @@ describe('candidate plan', () => {
 
 describe('chat state and UI', () => {
   it('shows a genuine empty conversation and shortcuts populate the composer', () => {
-    render(<ChatPage />);
+    renderChat();
     expect(screen.getByText('今天，想聊点什么？')).toBeInTheDocument();
     fireEvent.click(screen.getByText('找回好的睡眠节奏'));
     expect(screen.getByLabelText('向健康助手提问')).toHaveValue(
@@ -176,7 +188,7 @@ describe('chat state and UI', () => {
       return reply(config, answer);
     });
     transport.defaults.adapter = adapter;
-    render(<ChatPage />);
+    renderChat();
     fireEvent.change(screen.getByLabelText('向健康助手提问'), {
       target: { value: '你好' },
     });
@@ -216,7 +228,7 @@ describe('chat state and UI', () => {
           messages: ['请调整问题'],
         });
       await useChat.getState().send('问题');
-      render(<ChatPage />);
+      renderChat();
       expect(screen.getByText('请调整问题')).toBeInTheDocument();
       expect(screen.queryByText(/SECRET/)).not.toBeInTheDocument();
       expect(useChat.getState().threadId).toBe(thread);
@@ -240,7 +252,7 @@ describe('chat state and UI', () => {
     transport.defaults.adapter = adapter;
     await useChat.getState().send('你好');
     await useChat.getState().send('再次');
-    render(<ChatPage />);
+    renderChat();
     expect(adapter).toHaveBeenCalledTimes(1);
     expect(screen.getByText('请在约 30 秒后重试。')).toBeInTheDocument();
     expect(useChat.getState().pending).toBe(false);
@@ -253,7 +265,7 @@ describe('chat state and UI', () => {
         throw fail(config, status);
       };
       await useChat.getState().send('你好');
-      render(<ChatPage />);
+      renderChat();
       expect(screen.getByRole('alert')).toBeInTheDocument();
       expect(useChat.getState().messages).toHaveLength(1);
       expect(useChat.getState().pending).toBe(false);
@@ -308,7 +320,7 @@ describe('chat state and UI', () => {
   );
   it('does not submit on Shift+Enter or IME composition', () => {
     login();
-    render(<ChatPage />);
+    renderChat();
     const input = screen.getByLabelText('向健康助手提问');
     fireEvent.change(input, { target: { value: '中文输入' } });
     fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
@@ -318,7 +330,7 @@ describe('chat state and UI', () => {
   it('normal Enter sends and presents the reply', async () => {
     login();
     transport.defaults.adapter = async (config) => reply(config, answer);
-    render(<ChatPage />);
+    renderChat();
     const input = screen.getByLabelText('向健康助手提问');
     fireEvent.change(input, { target: { value: '你好' } });
     fireEvent.keyDown(input, { key: 'Enter' });

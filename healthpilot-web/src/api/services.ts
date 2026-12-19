@@ -3,6 +3,9 @@ import type {
   Assessment,
   ChatRequest,
   ChatResponse,
+  ConversationDetail,
+  ConversationList,
+  MessagePage,
   Credentials,
   Feedback,
   Goal,
@@ -42,6 +45,33 @@ export const chatApi = (body: ChatRequest, signal?: AbortSignal) =>
     timeout: chatTimeout,
     signal,
   });
+const conversationsPath = '/v1/agent/conversations';
+const conversationPath = (id: string) =>
+  conversationsPath + '/' + encodeURIComponent(id);
+export const conversationApi = {
+  list: (page = 0, signal?: AbortSignal) =>
+    request<ConversationList>({
+      url: conversationsPath,
+      params: { page, size: 20 },
+      signal,
+    }),
+  detail: (id: string, signal?: AbortSignal) =>
+    request<ConversationDetail>({ url: conversationPath(id), signal }),
+  messages: (id: string, beforeId?: string, signal?: AbortSignal) =>
+    request<MessagePage>({
+      url: conversationPath(id) + '/messages',
+      params: { beforeId, size: 20 },
+      signal,
+    }),
+  rename: (id: string, title: string) =>
+    request<ConversationDetail>({
+      method: 'PATCH',
+      url: conversationPath(id),
+      data: { title },
+    }),
+  remove: (id: string) =>
+    request<void>({ method: 'DELETE', url: conversationPath(id) }),
+};
 export const healthApi = {
   profile: (signal?: AbortSignal) =>
     request<Profile>({ url: '/v1/health-profile', signal }),

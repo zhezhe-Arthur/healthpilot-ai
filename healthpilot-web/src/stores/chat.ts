@@ -1,8 +1,12 @@
 import { create } from 'zustand';
-import { chatApi } from '../api/services';
+import { chatApi, conversationApi } from '../api/services';
 import { isCanceled, toApiError } from '../api/client';
 import { useSession } from './session';
-import type { ChatResponse } from '../types/api';
+import type {
+  ChatResponse,
+  ConversationSummary,
+  HistoryMessage,
+} from '../types/api';
 import { parsePlanPreview, type PlanPreview } from '../utils/planPreview';
 import type { ApiError } from '../api/client';
 
@@ -21,10 +25,70 @@ interface ChatState {
   error: ApiError | null;
   retryAt: number;
   revision: number;
+  conversations: ConversationSummary[];
+  listLoading: boolean;
+  listError: ApiError | null;
+  listPage: number;
+  listMore: boolean;
+  initialized: boolean;
+  historyLoading: boolean;
+  historyError: ApiError | null;
+  beforeId: string | null;
+  pendingThread: string | null;
+  initialize: () => void;
+  loadList: (more?: boolean) => Promise<void>;
+  select: (id: string) => Promise<void>;
+  older: () => Promise<void>;
+  rename: (id: string, title: string) => Promise<void>;
+  remove: (id: string) => Promise<void>;
   send: (text: string) => Promise<void>;
   reset: () => void;
 }
 let active: AbortController | null = null;
+let listRevision = 0;
+const selectionKey = 'healthpilot.chat.thread';
+function remember(id: string | null) {
+  try {
+    if (id) sessionStorage.setItem(selectionKey, id);
+    else sessionStorage.removeItem(selectionKey);
+  } catch {
+    /* Storage may be disabled. */
+  }
+}
+function previousSelection() {
+  try {
+    return sessionStorage.getItem(selectionKey);
+  } catch {
+    return null;
+  }
+}
+function merge<T>(items: T[], key: (item: T) => string) {
+  return [...new Map(items.map((item) => [key(item), item])).values()];
+}
+function planIntent(intent: string | null) {
+  return intent === 'GENERATE_PLAN' || intent === 'ADJUST_PLAN';
+}
+function historyMessage(message: HistoryMessage): ChatMessage {
+  const assistant = message.role === 'ASSISTANT';
+  const plan =
+    assistant &&
+    message.responseStatus === 'READY' &&
+    planIntent(message.intent)
+      ? parsePlanPreview(message.responsePayload)
+      : undefined;
+  return {
+    id: message.id,
+    role: assistant ? 'assistant' : 'user',
+    text: message.content || '暂无消息正文。',
+    ...(assistant
+      ? {
+          status: message.responseStatus ?? undefined,
+          intent: message.intent,
+          plan,
+        }
+      : {}),
+  };
+}
 export const useChat = create<ChatState>((set, get) => ({
   threadId: null,
   messages: [],
@@ -32,7 +96,183 @@ export const useChat = create<ChatState>((set, get) => ({
   error: null,
   retryAt: 0,
   revision: 0,
+  conversations: [],
+  initialized: false,
+  listLoading: false,
+  listError: null,
+  listPage: 0,
+  listMore: false,
+  historyLoading: false,
+  historyError: null,
+  beforeId: null,
+  pendingThread: null,
+  initialize: () => {
+    if (get().initialized || !useSession.getState().tokens) return;
+    set({ initialized: true });
+    void get().loadList();
+    const id = previousSelection();
+    if (!get().threadId && id) void get().select(id);
+  },
+  loadList: async (more = false) => {
+    if (
+      !useSession.getState().tokens ||
+      (more && (get().listLoading || !get().listMore))
+    )
+      return;
+    const generation = useSession.getState().generation;
+    const revision = ++listRevision;
+    const current = () =>
+      generation === useSession.getState().generation &&
+      revision === listRevision;
+    const page = more ? get().listPage + 1 : 0;
+    set({ listLoading: true, listError: null });
+    try {
+      const result = await conversationApi.list(page);
+      if (!current()) return;
+      const conversations = merge(
+        [...(more ? get().conversations : []), ...result.conversations],
+        (item) => item.threadId,
+      );
+      conversations.sort((a, b) =>
+        (b.lastMessageAt ?? b.createdAt).localeCompare(
+          a.lastMessageAt ?? a.createdAt,
+        ),
+      );
+      set({ conversations, listPage: result.page, listMore: result.hasNext });
+    } catch (error) {
+      if (current() && !isCanceled(error))
+        set({ listError: toApiError(error) });
+    } finally {
+      if (current()) set({ listLoading: false });
+    }
+  },
+  select: async (id) => {
+    if (get().pending && get().pendingThread === id) return;
+    const revision = get().revision + 1;
+    const generation = useSession.getState().generation;
+    const current = () =>
+      get().revision === revision &&
+      generation === useSession.getState().generation;
+    remember(id);
+    set({
+      threadId: id,
+      messages: [],
+      revision,
+      historyLoading: true,
+      historyError: null,
+      error: null,
+      beforeId: null,
+    });
+    try {
+      const [detail, result] = await Promise.all([
+        conversationApi.detail(id),
+        conversationApi.messages(id),
+      ]);
+      if (!current()) return;
+      if (
+        detail.threadId !== id ||
+        detail.status !== 'ACTIVE' ||
+        result.threadId !== id
+      )
+        throw new Error('Invalid conversation');
+      set({
+        messages: merge(result.messages.map(historyMessage), (item) => item.id),
+        beforeId: result.hasNext ? result.nextBeforeId : null,
+      });
+    } catch (error) {
+      if (!current() || isCanceled(error)) return;
+      const problem = toApiError(error);
+      if ([403, 404].includes(problem.status)) {
+        remember(null);
+        set({
+          threadId: null,
+          conversations: get().conversations.filter(
+            (item) => item.threadId !== id,
+          ),
+        });
+      }
+      set({ historyError: problem });
+    } finally {
+      if (current()) set({ historyLoading: false });
+    }
+  },
+  older: async () => {
+    const { threadId, beforeId, revision, historyLoading, pending } = get();
+    if (!threadId || !beforeId || historyLoading || pending) return;
+    const generation = useSession.getState().generation;
+    const current = () =>
+      revision === get().revision &&
+      generation === useSession.getState().generation;
+    set({ historyLoading: true, historyError: null });
+    try {
+      const result = await conversationApi.messages(threadId, beforeId);
+      if (!current()) return;
+      if (result.threadId !== threadId) throw new Error('Invalid conversation');
+      set({
+        messages: merge(
+          [...result.messages.map(historyMessage), ...get().messages],
+          (item) => item.id,
+        ),
+        beforeId:
+          result.hasNext && result.nextBeforeId !== beforeId
+            ? result.nextBeforeId
+            : null,
+      });
+    } catch (error) {
+      if (current() && !isCanceled(error)) {
+        const problem = toApiError(error);
+        if ([403, 404].includes(problem.status)) {
+          remember(null);
+          set({
+            threadId: null,
+            messages: [],
+            beforeId: null,
+            conversations: get().conversations.filter(
+              (item) => item.threadId !== threadId,
+            ),
+          });
+        }
+        set({ historyError: problem });
+      }
+    } finally {
+      if (current()) set({ historyLoading: false });
+    }
+  },
+  rename: async (id, title) => {
+    const generation = useSession.getState().generation;
+    try {
+      const detail = await conversationApi.rename(id, title);
+      if (generation !== useSession.getState().generation) return;
+      set({
+        conversations: get().conversations.map((item) =>
+          item.threadId === id ? { ...item, title: detail.title } : item,
+        ),
+      });
+      await get().loadList();
+    } catch (error) {
+      if (generation === useSession.getState().generation && !isCanceled(error))
+        set({ listError: toApiError(error) });
+    }
+  },
+  remove: async (id) => {
+    const generation = useSession.getState().generation;
+    try {
+      await conversationApi.remove(id);
+      if (generation !== useSession.getState().generation) return;
+      if (get().threadId === id) get().reset();
+      set({
+        conversations: get().conversations.filter(
+          (item) => item.threadId !== id,
+        ),
+      });
+      await get().loadList();
+    } catch (error) {
+      if (generation === useSession.getState().generation && !isCanceled(error))
+        set({ listError: toApiError(error) });
+    }
+  },
   reset: () => {
+    remember(null);
     active?.abort();
     active = null;
     set((s) => ({
@@ -42,6 +282,10 @@ export const useChat = create<ChatState>((set, get) => ({
       error: null,
       retryAt: 0,
       revision: s.revision + 1,
+      pendingThread: null,
+      historyLoading: false,
+      historyError: null,
+      beforeId: null,
     }));
   },
   send: async (rawText) => {
@@ -50,6 +294,8 @@ export const useChat = create<ChatState>((set, get) => ({
       !text ||
       text.length > 12000 ||
       get().pending ||
+      get().historyLoading ||
+      (get().threadId && !get().messages.length && get().historyError) ||
       Date.now() < get().retryAt ||
       !useSession.getState().tokens
     )
@@ -64,6 +310,7 @@ export const useChat = create<ChatState>((set, get) => ({
     const threadId = get().threadId;
     set((s) => ({
       pending: true,
+      pendingThread: threadId,
       error: null,
       messages: [
         ...s.messages,
@@ -75,12 +322,14 @@ export const useChat = create<ChatState>((set, get) => ({
         { message: text, threadId },
         controller.signal,
       );
+      if (generation !== useSession.getState().generation) return;
+      if (get().initialized) void get().loadList();
       if (!current()) return;
       if (!['READY', 'REVIEW', 'REJECT'].includes(response.status))
         throw new Error('Invalid chat status');
       // Non-READY never renders business data or memory candidates, even if a server misbehaves.
       const generating =
-        response.status === 'READY' && response.intent === 'GENERATE_PLAN';
+        response.status === 'READY' && planIntent(response.intent);
       const plan = generating ? parsePlanPreview(response.data) : undefined;
       const body =
         response.status === 'READY' &&
@@ -96,6 +345,7 @@ export const useChat = create<ChatState>((set, get) => ({
           : response.status === 'REJECT'
             ? '这个请求暂时无法提供帮助。你可以换一个健康管理问题。'
             : '已收到响应。相关业务操作仍需通过对应页面完成。';
+      remember(response.threadId);
       set((s) => ({
         threadId: response.threadId,
         messages: [
@@ -124,11 +374,25 @@ export const useChat = create<ChatState>((set, get) => ({
           : 0,
       });
     } finally {
-      if (current()) set({ pending: false });
-      if (active === controller) active = null;
+      if (active === controller) {
+        active = null;
+        set({ pending: false, pendingThread: null });
+      }
     }
   },
 }));
 useSession.subscribe((next, prev) => {
-  if (next.generation !== prev.generation) useChat.getState().reset();
+  if (next.generation === prev.generation) return;
+  const saved = !prev.tokens && next.tokens ? previousSelection() : null;
+  ++listRevision;
+  useChat.getState().reset();
+  useChat.setState({
+    conversations: [],
+    initialized: false,
+    listLoading: false,
+    listError: null,
+    listMore: false,
+    listPage: 0,
+  });
+  if (saved) remember(saved);
 });

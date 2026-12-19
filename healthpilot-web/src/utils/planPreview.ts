@@ -1,7 +1,9 @@
 import type { PlanItem } from '../types/api';
 import { isMonday } from './date';
 
-type CandidateItem = Omit<PlanItem, 'id' | 'description'>;
+type CandidateItem = Omit<PlanItem, 'id' | 'description'> & {
+  description?: string;
+};
 export interface PlanPreview {
   weekStartDate: string;
   items: CandidateItem[];
@@ -86,6 +88,9 @@ export function parsePlanPreview(data: unknown): PlanPreview | undefined {
       targetQuantity,
       targetUnit,
       sortOrder,
+      ...(typeof value.description === 'string' && value.description.trim()
+        ? { description: value.description }
+        : {}),
     });
   }
   if (days.size !== 7) return;

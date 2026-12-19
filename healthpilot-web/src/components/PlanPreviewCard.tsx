@@ -1,6 +1,13 @@
 import { CalendarOutlined, SafetyOutlined } from '@ant-design/icons';
 import { sections, type PlanPreview } from '../utils/planPreview';
 
+function mentionsQuantity(text: string, quantity: number, unit: string) {
+  const compact = text.replace(/\s/g, '');
+  const target = String(quantity) + unit.replace(/\s/g, '');
+  const index = compact.indexOf(target);
+  return index >= 0 && (index === 0 || !/[\d.]/.test(compact[index - 1] ?? ''));
+}
+
 export function PlanPreviewCard({ plan }: { plan: PlanPreview }) {
   // 服务端已经按画像时区确定日期。按日历日加算，不转换为浏览器本地时间。
   const start = Date.parse(plan.weekStartDate + 'T00:00:00Z');
@@ -29,10 +36,20 @@ export function PlanPreviewCard({ plan }: { plan: PlanPreview }) {
               <div className="preview-task" key={item.sortOrder}>
                 <div className="preview-line">
                   <strong>{item.title}</strong>
-                  <span>
-                    {item.targetQuantity} {item.targetUnit}
-                  </span>
+                  {!mentionsQuantity(
+                    item.title,
+                    item.targetQuantity,
+                    item.targetUnit,
+                  ) && (
+                    <span>
+                      {item.targetQuantity} {item.targetUnit}
+                    </span>
+                  )}
                 </div>
+                {item.description &&
+                  item.description.trim() !== item.title.trim() && (
+                    <p className="preview-description">{item.description}</p>
+                  )}
                 <div className="preview-days">
                   {dates.map(
                     ({ date, weekday }, index) =>
