@@ -233,3 +233,57 @@ it('switches while send is pending and refreshes list without appending late ans
   useSession.getState().clear();
   expect(useChat.getState().conversations).toEqual([]);
 });
+
+it('keeps learned default titles when switching, refreshing the list and starting a new chat', async () => {
+  login();
+  let titleA = '新会话';
+  transport.defaults.adapter = async (config) => {
+    if (config.url === path)
+      return reply(config, {
+        conversations: [summary(a, titleA), summary(b, '新会话')],
+        page: 0,
+        size: 20,
+        hasNext: false,
+      });
+    const id = config.url?.includes(a) ? a : b;
+    if (config.url?.endsWith('/messages'))
+      return reply(config, {
+        threadId: id,
+        messages: [
+          message('1', id === a ? '改善睡眠习惯' : '制定运动计划', {
+            role: 'USER',
+          }),
+        ],
+        hasNext: false,
+        nextBeforeId: null,
+      });
+    return reply(config, {
+      ...summary(id, id === a ? titleA : '新会话'),
+      status: 'ACTIVE',
+    });
+  };
+  render(<ChatPage />);
+  const initial = await screen.findAllByRole('button', { name: '新会话' });
+  fireEvent.click(initial[0]!);
+  await screen.findByRole('button', { name: '改善睡眠习惯' });
+  fireEvent.click(screen.getByRole('button', { name: '新会话' }));
+  await screen.findByRole('button', { name: '制定运动计划' });
+  expect(
+    screen.getByRole('button', { name: '改善睡眠习惯' }),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+  await waitFor(() => expect(useChat.getState().listLoading).toBe(false));
+  expect(
+    screen.getByRole('button', { name: '改善睡眠习惯' }),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '新建对话' }));
+  expect(
+    screen.getByRole('button', { name: '制定运动计划' }),
+  ).toBeInTheDocument();
+  titleA = '私人自定义标题';
+  fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+  await screen.findByRole('button', { name: '私人自定义标题' });
+  expect(screen.queryByRole('button', { name: '改善睡眠习惯' })).toBeNull();
+  useSession.getState().clear();
+  expect(useChat.getState().conversationTitles).toEqual({});
+});

@@ -26,6 +26,7 @@ interface ChatState {
   retryAt: number;
   revision: number;
   conversations: ConversationSummary[];
+  conversationTitles: Record<string, string>;
   listLoading: boolean;
   listError: ApiError | null;
   listPage: number;
@@ -65,6 +66,26 @@ function previousSelection() {
 function merge<T>(items: T[], key: (item: T) => string) {
   return [...new Map(items.map((item) => [key(item), item])).values()];
 }
+function summarizeTitle(text: string) {
+  return Array.from(text.trim().replace(/\s+/g, ' ')).slice(0, 32).join('');
+}
+function firstMessageTitle(messages: ChatMessage[]) {
+  return summarizeTitle(
+    messages.find((message) => message.role === 'user')?.text ?? '',
+  );
+}
+function rememberTitle(
+  titles: Record<string, string>,
+  id: string,
+  title: string,
+) {
+  return title ? { ...titles, [id]: title } : titles;
+}
+function forgetTitle(titles: Record<string, string>, id: string) {
+  const next = { ...titles };
+  delete next[id];
+  return next;
+}
 function planIntent(intent: string | null) {
   return intent === 'GENERATE_PLAN' || intent === 'ADJUST_PLAN';
 }
@@ -97,6 +118,7 @@ export const useChat = create<ChatState>((set, get) => ({
   retryAt: 0,
   revision: 0,
   conversations: [],
+  conversationTitles: {},
   initialized: false,
   listLoading: false,
   listError: null,
@@ -175,10 +197,21 @@ export const useChat = create<ChatState>((set, get) => ({
         result.threadId !== id
       )
         throw new Error('Invalid conversation');
-      set({
-        messages: merge(result.messages.map(historyMessage), (item) => item.id),
+      const messages = merge(
+        result.messages.map(historyMessage),
+        (item) => item.id,
+      );
+      set((state) => ({
+        messages,
         beforeId: result.hasNext ? result.nextBeforeId : null,
-      });
+        conversationTitles: !result.hasNext
+          ? rememberTitle(
+              state.conversationTitles,
+              id,
+              firstMessageTitle(messages),
+            )
+          : state.conversationTitles,
+      }));
     } catch (error) {
       if (!current() || isCanceled(error)) return;
       const problem = toApiError(error);
@@ -186,6 +219,7 @@ export const useChat = create<ChatState>((set, get) => ({
         remember(null);
         set({
           threadId: null,
+          conversationTitles: forgetTitle(get().conversationTitles, id),
           conversations: get().conversations.filter(
             (item) => item.threadId !== id,
           ),
@@ -208,16 +242,24 @@ export const useChat = create<ChatState>((set, get) => ({
       const result = await conversationApi.messages(threadId, beforeId);
       if (!current()) return;
       if (result.threadId !== threadId) throw new Error('Invalid conversation');
-      set({
-        messages: merge(
-          [...result.messages.map(historyMessage), ...get().messages],
-          (item) => item.id,
-        ),
+      const messages = merge(
+        [...result.messages.map(historyMessage), ...get().messages],
+        (item) => item.id,
+      );
+      set((state) => ({
+        messages,
         beforeId:
           result.hasNext && result.nextBeforeId !== beforeId
             ? result.nextBeforeId
             : null,
-      });
+        conversationTitles: !result.hasNext
+          ? rememberTitle(
+              state.conversationTitles,
+              threadId,
+              firstMessageTitle(messages),
+            )
+          : state.conversationTitles,
+      }));
     } catch (error) {
       if (current() && !isCanceled(error)) {
         const problem = toApiError(error);
@@ -227,6 +269,7 @@ export const useChat = create<ChatState>((set, get) => ({
             threadId: null,
             messages: [],
             beforeId: null,
+            conversationTitles: forgetTitle(get().conversationTitles, threadId),
             conversations: get().conversations.filter(
               (item) => item.threadId !== threadId,
             ),
@@ -261,6 +304,7 @@ export const useChat = create<ChatState>((set, get) => ({
       if (generation !== useSession.getState().generation) return;
       if (get().threadId === id) get().reset();
       set({
+        conversationTitles: forgetTitle(get().conversationTitles, id),
         conversations: get().conversations.filter(
           (item) => item.threadId !== id,
         ),
@@ -323,6 +367,15 @@ export const useChat = create<ChatState>((set, get) => ({
         controller.signal,
       );
       if (generation !== useSession.getState().generation) return;
+      if (!threadId) {
+        set((state) => ({
+          conversationTitles: rememberTitle(
+            state.conversationTitles,
+            response.threadId,
+            summarizeTitle(text),
+          ),
+        }));
+      }
       if (get().initialized) void get().loadList();
       if (!current()) return;
       if (!['READY', 'REVIEW', 'REJECT'].includes(response.status))
@@ -388,6 +441,7 @@ useSession.subscribe((next, prev) => {
   useChat.getState().reset();
   useChat.setState({
     conversations: [],
+    conversationTitles: {},
     initialized: false,
     listLoading: false,
     listError: null,

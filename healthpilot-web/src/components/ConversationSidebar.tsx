@@ -79,54 +79,52 @@ export function ConversationSidebar({
           return (
             <section key={label}>
               <h3>{label}</h3>
-              {items.map((item) => (
-                <div
-                  className={
-                    'history-row' +
-                    (chat.threadId === item.threadId ? ' selected' : '')
-                  }
-                  key={item.threadId}
-                >
-                  <button
-                    className="history-title"
-                    title={item.title}
-                    aria-current={
-                      chat.threadId === item.threadId ? 'true' : undefined
+              {items.map((item) => {
+                const title =
+                  item.title === '新会话'
+                    ? chat.conversationTitles[item.threadId] || item.title
+                    : item.title;
+                return (
+                  <div
+                    className={
+                      'history-row' +
+                      (chat.threadId === item.threadId ? ' selected' : '')
                     }
-                    disabled={
-                      chat.pending && chat.pendingThread === item.threadId
-                    }
-                    onClick={() => onSelect(item.threadId)}
+                    key={item.threadId}
                   >
-                    {item.title === '新会话' &&
-                    chat.threadId === item.threadId &&
-                    !chat.beforeId
-                      ? chat.messages
-                          .find((message) => message.role === 'user')
-                          ?.text.slice(0, 32) || item.title
-                      : item.title}
-                  </button>
-                  <Button
-                    size="small"
-                    type="text"
-                    icon={<EditOutlined />}
-                    aria-label={'重命名 ' + item.title}
-                    onClick={() =>
-                      setEditing({ id: item.threadId, title: item.title })
-                    }
-                  />
-                  <Button
-                    size="small"
-                    type="text"
-                    icon={<DeleteOutlined />}
-                    aria-label={'删除 ' + item.title}
-                    disabled={
-                      chat.pending && chat.pendingThread === item.threadId
-                    }
-                    onClick={() => setDeleting(item.threadId)}
-                  />
-                </div>
-              ))}
+                    <button
+                      className="history-title"
+                      title={title}
+                      aria-current={
+                        chat.threadId === item.threadId ? 'true' : undefined
+                      }
+                      disabled={
+                        chat.pending && chat.pendingThread === item.threadId
+                      }
+                      onClick={() => onSelect(item.threadId)}
+                    >
+                      {title}
+                    </button>
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<EditOutlined />}
+                      aria-label={'重命名 ' + title}
+                      onClick={() => setEditing({ id: item.threadId, title })}
+                    />
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<DeleteOutlined />}
+                      aria-label={'删除 ' + title}
+                      disabled={
+                        chat.pending && chat.pendingThread === item.threadId
+                      }
+                      onClick={() => setDeleting(item.threadId)}
+                    />
+                  </div>
+                );
+              })}
             </section>
           );
         })}
