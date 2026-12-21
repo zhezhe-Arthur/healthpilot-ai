@@ -1,5 +1,7 @@
+import logging
 from threading import RLock
 
+from langchain_core.messages import AIMessage, ToolMessage
 from pydantic import BaseModel, ConfigDict
 from app.memory.clarification import ClarificationStore
 
@@ -11,6 +13,63 @@ from app.memory.safe_checkpoint_repository import (
     SafeCheckpointRepository,
     SafeCheckpointRecord,
 )
+
+logger = logging.getLogger(__name__)
+
+
+def _normalize_parallel_tool_messages(messages: list) -> list:
+    """按对应 AI 消息的 tool_calls 顺序比较同批并行工具回复。
+
+    MySQL 聚合 pending writes 时不保证返回顺序。仅允许完整、唯一且
+    属于同一 AI 消息的工具结果调整比较顺序，其余消息原样保留。
+    """
+    normalized = []
+    index = 0
+    while index < len(messages):
+        message = messages[index]
+        normalized.append(message)
+        index += 1
+        if not isinstance(message, AIMessage) or not message.tool_calls:
+            continue
+
+        start = index
+        while index < len(messages) and isinstance(messages[index], ToolMessage):
+            index += 1
+        replies = messages[start:index]
+        call_ids = [call.get("id") for call in message.tool_calls]
+        reply_ids = [reply.tool_call_id for reply in replies]
+        if (
+            len(call_ids) == len(reply_ids)
+            and all(isinstance(call_id, str) and call_id for call_id in call_ids)
+            and len(set(call_ids)) == len(call_ids)
+            and len(set(reply_ids)) == len(reply_ids)
+            and set(call_ids) == set(reply_ids)
+        ):
+            by_id = {reply.tool_call_id: reply for reply in replies}
+            normalized.extend(by_id[call_id] for call_id in call_ids)
+        else:
+            normalized.extend(replies)
+    return normalized
+
+
+def _checkpoint_values_match(expected: dict, actual: dict) -> bool:
+    """完整比较状态，仅容许独立工具回复的合法排列差异。"""
+    if expected == actual:
+        return True
+    if not isinstance(expected, dict) or not isinstance(actual, dict):
+        return False
+    if expected.keys() != actual.keys():
+        return False
+    if any(expected[key] != actual[key] for key in expected if key != "messages"):
+        return False
+    left = expected.get("messages")
+    right = actual.get("messages")
+    return (
+        isinstance(left, list)
+        and isinstance(right, list)
+        and _normalize_parallel_tool_messages(left)
+        == _normalize_parallel_tool_messages(right)
+    )
 
 # 1. 安全 Checkpoint 数据结构
 class SafeCheckpoint(BaseModel):
@@ -462,8 +521,23 @@ def invoke_checkpointed_agent(agent, state: dict, *, config: dict) -> tuple[dict
         or checkpoint.get("next")
         or checkpoint.get("tasks")
         or not checkpoint.get("values")
-        or any(checkpoint["values"].get(key) != value for key, value in result.items())
     ):
+        logger.warning(
+            "Checkpoint 执行事件校验失败：thread=%s result_dict=%s checkpoint_dict=%s "
+            "has_next=%s has_tasks=%s has_values=%s",
+            config["configurable"]["thread_id"][:8],
+            isinstance(result, dict),
+            isinstance(checkpoint, dict),
+            bool(checkpoint.get("next")) if isinstance(checkpoint, dict) else None,
+            bool(checkpoint.get("tasks")) if isinstance(checkpoint, dict) else None,
+            bool(checkpoint.get("values")) if isinstance(checkpoint, dict) else None,
+        )
+        raise RuntimeError("未获得本次完整执行的 Checkpoint")
+    if any(checkpoint["values"].get(key) != value for key, value in result.items()):
+        logger.warning(
+            "Checkpoint 执行事件校验失败：thread=%s result_values_match=False",
+            config["configurable"]["thread_id"][:8],
+        )
         raise RuntimeError("未获得本次完整执行的 Checkpoint")
     initial = config["configurable"]
     completed = checkpoint["config"]["configurable"]
@@ -525,9 +599,20 @@ def commit_agent_checkpoint(
         not snapshot.values
         or snapshot.next
         or snapshot.tasks
-        or snapshot.values != checkpoint["values"]
     ):
 
+        logger.warning(
+            "Checkpoint 持久化快照校验失败：thread=%s has_values=%s has_next=%s has_tasks=%s",
+            thread_id[:8], bool(snapshot.values), bool(snapshot.next), bool(snapshot.tasks),
+        )
+        raise RuntimeError(
+            "Agent 状态尚未完整执行或与本次执行不符"
+        )
+    if not _checkpoint_values_match(checkpoint["values"], snapshot.values):
+        logger.warning(
+            "Checkpoint 持久化快照校验失败：thread=%s snapshot_values_match=False",
+            thread_id[:8],
+        )
         raise RuntimeError(
             "Agent 状态尚未完整执行或与本次执行不符"
         )

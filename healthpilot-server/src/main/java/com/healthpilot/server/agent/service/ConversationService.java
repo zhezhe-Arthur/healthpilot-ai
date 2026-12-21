@@ -5,7 +5,9 @@ import com.healthpilot.server.agent.dto.ConversationListResponse;
 import com.healthpilot.server.agent.dto.ConversationSummaryResponse;
 import com.healthpilot.server.agent.entity.AgentConversation;
 import com.healthpilot.server.agent.enums.ConversationStatus;
+import com.healthpilot.server.agent.enums.MessageRole;
 import com.healthpilot.server.agent.repository.AgentConversationRepository;
+import com.healthpilot.server.agent.repository.AgentMessageRepository;
 
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -16,6 +18,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.UUID;
 
 /**
@@ -34,13 +38,16 @@ public class ConversationService {
 
     // 2. 注入 Repository
     private final AgentConversationRepository conversationRepository;
+    private final AgentMessageRepository messageRepository;
 
 
     public ConversationService(
-            AgentConversationRepository conversationRepository
+            AgentConversationRepository conversationRepository,
+            AgentMessageRepository messageRepository
     ) {
 
         this.conversationRepository = conversationRepository;
+        this.messageRepository = messageRepository;
     }
 
 
@@ -148,10 +155,16 @@ public class ConversationService {
                                 pageable
                         );
 
+        Map<Long, String> defaultTitles = resolveDefaultTitles(slice.getContent());
         List<ConversationSummaryResponse> conversations =
                 slice.getContent()
                         .stream()
-                        .map(ConversationSummaryResponse::from)
+                        .map(conversation -> new ConversationSummaryResponse(
+                                conversation.getThreadId(),
+                                defaultTitles.getOrDefault(conversation.getId(), conversation.getTitle()),
+                                conversation.getLastMessageAt(),
+                                conversation.getCreatedAt()
+                        ))
                         .toList();
 
         return new ConversationListResponse(
@@ -180,7 +193,35 @@ public class ConversationService {
                         threadId
                 );
 
-        return ConversationDetailResponse.from(conversation);
+        String title = resolveDefaultTitles(List.of(conversation))
+                .getOrDefault(conversation.getId(), conversation.getTitle());
+        return new ConversationDetailResponse(
+                conversation.getThreadId(), title, conversation.getStatus(),
+                conversation.getLastMessageAt(), conversation.getCreatedAt(),
+                conversation.getUpdatedAt()
+        );
+    }
+
+    private Map<Long, String> resolveDefaultTitles(List<AgentConversation> conversations) {
+        // 仅使用已经按当前用户授权查出的会话 ID。
+        List<Long> ids = conversations.stream()
+                .filter(conversation -> DEFAULT_TITLE.equals(conversation.getTitle()))
+                .map(AgentConversation::getId)
+                .toList();
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+
+        Map<Long, String> titles = new HashMap<>();
+        for (AgentMessageRepository.FirstUserMessage first :
+                messageRepository.findFirstMessages(ids, MessageRole.USER)) {
+            String content = first.getContent().strip().replaceAll("(?U)\\s+", " ").strip();
+            if (!content.isEmpty()) {
+                int end = content.offsetByCodePoints(0, Math.min(32, content.codePointCount(0, content.length())));
+                titles.put(first.getConversationId(), content.substring(0, end));
+            }
+        }
+        return titles;
     }
 
 

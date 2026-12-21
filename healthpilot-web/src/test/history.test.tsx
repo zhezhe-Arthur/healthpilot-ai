@@ -45,6 +45,26 @@ const plan = {
   ],
 };
 
+it('shows server-derived history titles on entry without loading individual conversations', async () => {
+  login();
+  const adapter = vi.fn(async (config) => {
+    expect(config.url).toBe(path);
+    return reply(config, {
+      conversations: [summary(a, '改善睡眠习惯'), summary(b, '制定运动计划')],
+      page: 0,
+      size: 20,
+      hasNext: false,
+    });
+  });
+  transport.defaults.adapter = adapter;
+  render(<ChatPage />);
+  await screen.findByRole('button', { name: '改善睡眠习惯' });
+  expect(screen.getByRole('button', { name: '制定运动计划' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '新会话' })).toBeNull();
+  expect(useChat.getState().threadId).toBeNull();
+  expect(adapter).toHaveBeenCalledTimes(1);
+});
+
 it('loads list and restores stored selection with exact string cursor and read-only plan', async () => {
   login();
   sessionStorage.setItem('healthpilot.chat.thread', a);

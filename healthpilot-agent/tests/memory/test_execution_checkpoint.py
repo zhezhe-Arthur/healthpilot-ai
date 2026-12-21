@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 from langchain.agents import create_agent
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -89,3 +90,47 @@ def test_commit_refuses_checkpoint_for_another_session(execution):
         commit_agent_checkpoint(agent, "wrong-thread", checkpoint=checkpoint, registry=registry)
     assert not registry.exists("execution-test")
     assert not registry.exists("wrong-thread")
+
+
+@pytest.mark.parametrize("failure", [None, "content", "missing", "duplicate", "wrong_call", "other_state", "assistant"])
+def test_commit_parallel_tool_results_can_restore_in_different_order(execution, failure):
+    _, _, _, events = execution
+    checkpoint = deepcopy(next(value for mode, value in reversed(events) if mode == "checkpoints"))
+    call = AIMessage(content="", tool_calls=[
+        {"name": "read_file", "args": {"file_path": "a.md"}, "id": "call-a"},
+        {"name": "read_file", "args": {"file_path": "b.md"}, "id": "call-b"},
+    ])
+    first = ToolMessage(content="虚构规则 A", tool_call_id="call-a", id="tool-a")
+    second = ToolMessage(content="虚构规则 B", tool_call_id="call-b", id="tool-b")
+    user = HumanMessage(content="虚构输入")
+    answer = AIMessage(content="虚构回答")
+    checkpoint["values"] = {"messages": [user, call, first, second, answer], "files": {}}
+    restored = deepcopy(checkpoint["values"])
+    restored["messages"][2:4] = [deepcopy(second), deepcopy(first)]
+    if failure == "content":
+        restored["messages"][2].content = "不同内容"
+    elif failure == "missing":
+        restored["messages"].pop(2)
+    elif failure == "duplicate":
+        restored["messages"][2] = deepcopy(first)
+    elif failure == "wrong_call":
+        restored["messages"][2].tool_call_id = "unrelated-call"
+    elif failure == "other_state":
+        restored["files"] = {"unexpected": "changed"}
+    elif failure == "assistant":
+        restored["messages"][-1].content = "不同回答"
+    agent = Mock()
+    agent.get_state.return_value = SimpleNamespace(
+        config=checkpoint["config"], values=restored, next=(), tasks=(),
+    )
+    registry = SafeCheckpointRegistry()
+    previous = registry.commit("execution-test", "previous-safe-id")
+    if failure is None:
+        committed = commit_agent_checkpoint(agent, "execution-test", checkpoint=checkpoint, registry=registry)
+        assert committed.checkpoint_id == checkpoint["config"]["configurable"]["checkpoint_id"]
+        assert registry.get("execution-test") == committed
+        assert restored["messages"][2].tool_call_id == "call-b"
+    else:
+        with pytest.raises(RuntimeError):
+            commit_agent_checkpoint(agent, "execution-test", checkpoint=checkpoint, registry=registry)
+        assert registry.get("execution-test") == previous

@@ -1,8 +1,10 @@
 import json
 import logging
+import traceback
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 from app.guardrails.llm_guard import (
@@ -395,7 +397,8 @@ def run_health_chat(
         return review(
             "无效的会话标识。"
         )
-        # 2. 校验外部注入的 Health Agent
+    # 2. 校验外部注入的 Health Agent
+    stage = "validate_agent"
     try:
         if agent is None:
             raise RuntimeError(
@@ -404,19 +407,24 @@ def run_health_chat(
         context_agent = agent
 
         # 获取当前会话执行锁
+        stage = "get_session_lock"
         session_lock = get_session_lock(
             thread_id
         )
         # 3. 进入会话级临界区
         with session_lock:
             # 直接咨询也必须先审查当前输入，再审查安全历史与当前输入的组合。
+            stage = "require_input_pass"
             if _approved_input.get() != user_text:
                 require_input_pass(user_text)
+            stage = "load_clarification"
             pending = _clarification_history(thread_id, registry)
+            stage = "load_safe_history"
             if registry.exists(thread_id) or pending:
                 _load_intent_history(user_text, thread_id, agent=context_agent, registry=registry)
 
             # 获取安全执行起点
+            stage = "prepare_safe_execution"
             config = prepare_safe_execution(
                 agent,
                 thread_id,
@@ -425,6 +433,7 @@ def run_health_chat(
             # 4. 执行 Agent
             # 保留原有 SafetyMiddleware
             # 安全审查失败时会抛出异常
+            stage = "invoke_checkpointed_agent"
             with _approved_input_scope(user_text):
                 result, checkpoint = invoke_checkpointed_agent(
                     agent,
@@ -436,6 +445,7 @@ def run_health_chat(
 
             # 5. 提取当前轮次有效回复
 
+            stage = "extract_final_answer"
             answer = extract_final_answer(
                 result
             )
@@ -458,6 +468,7 @@ def run_health_chat(
             # 只有 Agent 执行成功，
             # 且未发生安全审查异常，
             # 才允许更新安全指针
+            stage = "commit_agent_checkpoint"
             commit_agent_checkpoint(
                 agent,
                 thread_id,
@@ -486,9 +497,26 @@ def run_health_chat(
             thread_id=thread_id,
         )
     except Exception as exc:
+        # 仅记录代码位置与异常类别。异常文本、局部变量及完整 traceback
+        # 可能包含用户消息、模型输出或数据库连接信息。
+        locations = [
+            f"{Path(frame.f_code.co_filename).name}:{line}({frame.f_code.co_name})"
+            for frame, line in traceback.walk_tb(exc.__traceback__)
+        ]
+        cause = exc.__cause__
+        cause_locations = [
+            f"{Path(frame.f_code.co_filename).name}:{line}({frame.f_code.co_name})"
+            for frame, line in traceback.walk_tb(cause.__traceback__)
+        ] if cause is not None else []
         logger.warning(
-            "Health Agent 执行或状态提交失败：%s",
+            "Health Agent 执行或状态提交失败：%s stage=%s thread=%s "
+            "stack=%s cause=%s cause_stack=%s",
             type(exc).__name__,
+            stage,
+            thread_id[:8],
+            " -> ".join(locations[-8:]) or "-",
+            type(cause).__name__ if cause is not None else "-",
+            " -> ".join(cause_locations[-8:]) or "-",
         )
         return RuntimeResult(
 

@@ -586,6 +586,40 @@ class AgentPersistenceModuleTest {
     // =================================================
 
     @Test
+    void shouldDisplayDefaultTitlesBeforeOpeningHistory() throws Exception {
+        String second = UUID.randomUUID().toString();
+        String other = UUID.randomUUID().toString();
+        String empty = UUID.randomUUID().toString();
+        messageService.saveFirstTurn(userA, threadId, null, "改善\n 睡眠", "回复",
+                "HEALTH_CHAT", "READY", null);
+        messageService.saveTurn(userA, threadId, "后续问题", "回复",
+                "HEALTH_CHAT", "READY", null);
+        String longTitle = "🙂".repeat(33);
+        messageService.saveFirstTurn(userA, second, "新会话", longTitle, "回复",
+                "HEALTH_CHAT", "READY", null);
+        messageService.saveFirstTurn(userB, other, null, "其他用户内容", "回复",
+                "HEALTH_CHAT", "READY", null);
+        conversationService.createConversation(userA, empty, null);
+
+        Map<String, String> titles = conversationService.listConversations(userA, 0, 20)
+                .conversations().stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        ConversationSummaryResponse::threadId, ConversationSummaryResponse::title));
+        assertEquals(Map.of(
+                threadId, "改善 睡眠", second, "🙂".repeat(32), empty, "新会话"), titles);
+        assertEquals("改善 睡眠", conversationService.getConversation(userA, threadId).title());
+        assertEquals("新会话", jdbcTemplate.queryForObject(
+                "SELECT title FROM agent_conversations WHERE thread_id = ?", String.class, threadId));
+        conversationService.renameConversation(userA, threadId, "自定义标题");
+        assertEquals("自定义标题", conversationService.getConversation(userA, threadId).title());
+        mockMvc.perform(get(URL))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.conversations[?(@.threadId == '" + threadId + "')].title")
+                        .value(org.hamcrest.Matchers.contains("自定义标题")));
+        verifyNoInteractions(agentClient);
+    }
+
+    @Test
     void shouldManageConversationThroughController()
             throws Exception {
 
