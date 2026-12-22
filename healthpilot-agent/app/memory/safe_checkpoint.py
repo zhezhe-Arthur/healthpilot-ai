@@ -502,11 +502,32 @@ def prepare_safe_execution(
 
 
 # 11. 提交已经确认安全的执行状态
+def invoke_checkpointed_agent(
+    agent,
+    state: dict,
+    *,
+    config: dict,
+    context=None,
+) -> tuple[dict, dict]:
 
-def invoke_checkpointed_agent(agent, state: dict, *, config: dict) -> tuple[dict, dict]:
-    """捕获本次调用的输出及末尾 Checkpoint，禁止查询最新物理分支。"""
+    invoke_kwargs = {
+
+        "config": config,
+
+        "stream_mode": [
+            "values",
+            "checkpoints",
+        ],
+    }
+
+    # 只有存在运行上下文时才传递
+    if context is not None:
+
+        invoke_kwargs["context"] = context
+
     events = agent.invoke(
-        state, config=config, stream_mode=["values", "checkpoints"],
+        state,
+        **invoke_kwargs,
     )
     result = None
     checkpoint = None

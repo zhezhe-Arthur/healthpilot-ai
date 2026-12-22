@@ -193,6 +193,25 @@ def match_intent(
             reason="匹配问候规则",
         )
 
+    # 明确的环境查询请求
+    if ENVIRONMENT_QUERY_PATTERN.fullmatch(text):
+        return IntentResult(
+
+            intent=IntentType.HEALTH_CHAT,
+
+            domains=[
+                HealthDomain.GENERAL_HEALTH
+            ],
+
+            source=IntentSource.RULE,
+
+            matched_rules=[
+                "environment_query"
+            ],
+
+            reason="明确的环境信息查询",
+        )
+
     # 否定指令不能直接执行
     if NEGATION_PATTERN.search(text):
         return unknown_result(
@@ -256,3 +275,12 @@ def match_intent(
         ],
         reason="匹配明确业务指令",
     )
+
+ENVIRONMENT_QUERY_PATTERN = re.compile(
+    r"(?:请|帮我|请帮我)?"
+    r"(?:查询|查看|看看)?"
+    r"(?:今天|今日|当前|本地|最近|未来七天)?"
+    r"(?:的)?"
+    r"(?:天气|气温|空气质量|日照|日出日落|气象预警)"
+    r"(?:怎么样|如何|情况|是多少|信息|预报)?"
+)

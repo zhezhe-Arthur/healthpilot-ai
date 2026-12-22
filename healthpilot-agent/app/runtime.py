@@ -33,7 +33,10 @@ from app.guardrails.safety_response import (
 
 import string
 
-from app.runtime_context import BusinessRequestContext
+from app.runtime_context import (
+    BusinessRequestContext,
+    EnvironmentToolContext,
+)
 from app.services.plan_request_builder import PlanPreparationError, build_plan_request
 
 
@@ -78,6 +81,10 @@ from app.memory.safe_checkpoint import (
     prepare_safe_execution,
     invoke_checkpointed_agent,
     commit_agent_checkpoint,
+)
+
+from app.services.plan_environment import (
+    build_plan_environment,
 )
 
 logger = logging.getLogger(__name__)
@@ -361,6 +368,7 @@ def run_health_chat(
     *,
     thread_id: str | None = None,
     registry: SafeCheckpointRegistry | None = None,
+    environment_context: EnvironmentToolContext | None = None,
 ) -> RuntimeResult:
     """
     Health Agent 自然对话入口。
@@ -435,12 +443,14 @@ def run_health_chat(
             # 安全审查失败时会抛出异常
             stage = "invoke_checkpointed_agent"
             with _approved_input_scope(user_text):
+
                 result, checkpoint = invoke_checkpointed_agent(
                     agent,
                     {"messages": [message.model_dump() for message in pending] + [
                         {"role": "user", "content": user_text},
                     ]},
                     config=config,
+                    context=environment_context,
                 )
 
             # 5. 提取当前轮次有效回复
@@ -557,6 +567,8 @@ def run_health_chat(
 def run_weekly_plan(
     request: WeeklyPlanRequest | dict,
     agent=None,
+    *,
+    environment_context: EnvironmentToolContext | None = None,
 ) -> RuntimeResult:
     """Weekly Plan Agent 七天计划生成及目标周草稿调整入口。"""
 
@@ -576,11 +588,29 @@ def run_weekly_plan(
 
         # 2. 执行 Agent
         # 中间件负责输入与结构化输出安全审查
+        # 生成原有计划请求参数
+        payload = request.model_dump(
+            mode="json",
+            by_alias=True,
+        )
+
+        # 由可信 Runtime 注入环境数据
+        if environment_context is not None:
+            payload["environmentContext"] = (
+                build_plan_environment(
+                    request.week_start_date,
+                    environment_context,
+                )
+            )
+        # 执行七天健康计划 Agent
         result = agent.invoke({
             "messages": [
                 {
                     "role": "user",
-                    "content": request.model_dump_json(by_alias=True),
+                    "content": json.dumps(
+                        payload,
+                        ensure_ascii=False,
+                    ),
                 }
             ]
         })
@@ -1110,6 +1140,11 @@ def _run_request_locked(
                 agent=health_agent,
                 thread_id=thread_id,
                 registry=registry,
+                environment_context=(
+                    business_context.make_environment_context()
+                    if business_context is not None
+                    else None
+                ),
             )
 
         # 保留原有运行结果，增加路由信息
@@ -1176,6 +1211,11 @@ def _run_request_locked(
         result = run_weekly_plan(
             validated_request,
             agent=weekly_plan_agent,
+            environment_context=(
+                business_context.make_environment_context()
+                if business_context is not None
+                else None
+            ),
         )
 
         return replace(

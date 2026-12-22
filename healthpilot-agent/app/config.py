@@ -346,6 +346,124 @@ class Settings(BaseSettings):
         le=86400,
     )
 
+    # 环境感知工具配置
+
+    # 是否启用和风天气
+    qweather_enabled: bool = False
+
+    # 和风天气专属 API Host
+    qweather_api_host: str = ""
+
+    # 开发者 ID
+    qweather_developer_id: str = ""
+
+    # 项目 ID
+    qweather_project_id: str = ""
+
+    # JWT 凭据 ID
+    qweather_credential_id: str = ""
+
+    # Ed25519 私钥路径
+    qweather_private_key_path: str = (
+        "D:/AI/healthpilot-secrets/"
+        "qweather-private.pem"
+    )
+
+    # JWT 有效期（秒）
+    qweather_jwt_ttl: int = Field(
+        default=900,
+        ge=60,
+        le=3600,
+    )
+
+    # Tavily 互联网搜索配置
+
+    # 是否启用互联网搜索
+    tavily_enabled: bool = False
+
+    # Tavily API Key
+    tavily_api_key: SecretStr = Field(
+        default=SecretStr(""),
+    )
+
+    # 默认最大搜索结果数量
+    tavily_max_results: int = Field(
+        default=5,
+        ge=1,
+        le=10,
+    )
+
+    # 环境感知 HTTP 配置
+    environment_http_connect_timeout: float = Field(
+        default=3.0,
+        gt=0,
+        le=30,
+    )
+
+    environment_http_read_timeout: float = Field(
+        default=10.0,
+        gt=0,
+        le=60,
+    )
+
+    environment_http_max_connections: int = Field(
+        default=10,
+        ge=1,
+        le=100,
+    )
+
+    # 环境感知缓存配置
+    environment_cache_enabled: bool = True
+
+    # 实时天气：5分钟
+    environment_current_weather_ttl: int = Field(
+        default=300,
+        ge=1,
+        le=1800,
+    )
+
+    # 七天天气预报：30分钟
+    environment_weather_forecast_ttl: int = Field(
+        default=1800,
+        ge=1,
+        le=21600,
+    )
+
+    # 实时空气质量：15分钟
+    environment_air_quality_ttl: int = Field(
+        default=900,
+        ge=1,
+        le=3600,
+    )
+
+    # 空气质量预报：1小时
+    environment_air_quality_forecast_ttl: int = Field(
+        default=3600,
+        ge=1,
+        le=43200,
+    )
+
+    # 日照信息：6小时
+    environment_sunlight_ttl: int = Field(
+        default=21600,
+        ge=1,
+        le=86400,
+    )
+
+    # 气象灾害预警：2分钟
+    environment_weather_alert_ttl: int = Field(
+        default=120,
+        ge=1,
+        le=180,
+    )
+
+    # 互联网搜索：10分钟
+    environment_web_search_ttl: int = Field(
+        default=600,
+        ge=1,
+        le=3600,
+    )
+
 
 settings = Settings()
 

@@ -13,6 +13,72 @@ from app.schemas.health_profile import (
     HealthProfileResponse,
 )
 
+from threading import Lock
+from typing import Any
+
+from app.services.environment_service import (
+    EnvironmentService,
+)
+
+from app.schemas.environment import (
+    LocationInfo,
+)
+
+class EnvironmentToolBudget:
+    """单次 Agent 请求的环境工具调用预算。"""
+
+    def __init__(self) -> None:
+
+        self._lock = Lock()
+
+        self._remaining = {
+            "environment": 3,
+            "search": 1,
+        }
+
+    def claim(
+        self,
+        kind: str,
+    ) -> bool:
+
+        with self._lock:
+
+            remaining = self._remaining.get(
+                kind,
+                0,
+            )
+
+            if remaining <= 0:
+                return False
+
+            self._remaining[kind] = (
+                remaining - 1
+            )
+
+            return True
+
+
+@dataclass(frozen=True)
+class EnvironmentToolContext:
+    """注入 Agent 的请求级环境上下文。"""
+
+    # 应用级共享服务
+    service: Any = field(
+        default=None,
+        repr=False,
+    )
+
+    # 可信业务层提供的已确认所在区域
+    location: LocationInfo | None = field(
+        default=None,
+        repr=False,
+    )
+
+    # 每次 Agent 请求独立的工具调用预算
+    budget: Any = field(
+        default_factory=EnvironmentToolBudget,
+        repr=False,
+    )
 
 @dataclass(frozen=True)
 class BusinessRequestContext:
@@ -32,6 +98,28 @@ class BusinessRequestContext:
     java_client: JavaBusinessClient = field(
         repr=False,
     )
+
+    # 应用级共享环境服务
+    environment_service: EnvironmentService | None = field(
+        default=None,
+        repr=False,
+    )
+
+    # 用户已经确认的所在区域
+    location: LocationInfo | None = field(
+        default=None,
+        repr=False,
+    )
+
+    def make_environment_context(
+            self,
+    ) -> EnvironmentToolContext:
+        return EnvironmentToolContext(
+
+            service=self.environment_service,
+
+            location=self.location,
+        )
 
 
     @property

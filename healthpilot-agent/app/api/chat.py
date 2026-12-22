@@ -200,8 +200,15 @@ def chat(
 
         if java_client is not None:
             business_context = BusinessRequestContext(
+
                 auth_context=context,
                 java_client=java_client,
+
+                environment_service=getattr(
+                    http_request.app.state,
+                    "environment_service",
+                    None,
+                ),
             )
 
         # 执行Runtime

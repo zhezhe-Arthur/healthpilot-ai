@@ -48,6 +48,10 @@ from app.infrastructure.thread_ownership_repository import (
     ThreadOwnershipRepository,
 )
 
+from app.services.environment_service import (
+    open_environment_service,
+)
+
 logger = logging.getLogger(__name__)
 
 # 1. FastAPI应用生命周期
@@ -77,8 +81,8 @@ async def lifespan(app: FastAPI):
     # Java业务HTTP客户端
     java_client: JavaBusinessClient | None = None
 
-    # MySQL Checkpointer 资源管理器
-    checkpoint_stack = ExitStack()
+    # 应用共享资源管理器
+    resource_stack = ExitStack()
 
     try:
 
@@ -141,7 +145,7 @@ async def lifespan(app: FastAPI):
 
         # 1. 初始化 Checkpointer 共享资源
         resources = await to_thread.run_sync(
-            checkpoint_stack.enter_context,
+            resource_stack.enter_context,
             open_persistent_checkpointer(),
         )
 
@@ -187,6 +191,20 @@ async def lifespan(app: FastAPI):
             "MySQL 会话归属服务初始化成功"
         )
 
+        # 初始化环境聚合服务
+        environment_service = await to_thread.run_sync(
+            resource_stack.enter_context,
+            open_environment_service(),
+        )
+
+        app.state.environment_service = (
+            environment_service
+        )
+
+        logger.info(
+            "EnvironmentService 初始化完成"
+        )
+
         # 5. 创建 Health Agent
         health_agent = await to_thread.run_sync(
             create_health_agent,
@@ -209,11 +227,12 @@ async def lifespan(app: FastAPI):
                     app.state.health_agent = None
                     app.state.safe_checkpoint_registry = None
                     app.state.thread_ownership_repository = None
+                    app.state.environment_service = None
 
                     # 2. 释放 Checkpointer 及 MySQL 连接池
                     try:
                         await to_thread.run_sync(
-                            checkpoint_stack.close
+                            resource_stack.close
                         )
                         logger.info(
                             "Checkpointer MySQL 资源已释放"
@@ -241,7 +260,7 @@ async def lifespan(app: FastAPI):
                             close_redis
                         )
                         logger.info(
-                            "Redis 连接资源已释放"
+                            "EnvironmentService 和 Checkpointer 资源已释放"
                         )
 
         finally:
