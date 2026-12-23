@@ -337,7 +337,11 @@ class AgentHttpBoundaryTest {
 
                 .require("delegate", "healthpilot-agent")
 
-                .require("scope", "health-profile:read health-goals:read")
+                .require(
+                        "scope",
+                        "health-profile:read health-goals:read"
+                                + " user-location:read"
+                )
 
                 .build()
 
@@ -453,7 +457,8 @@ class AgentHttpBoundaryTest {
 
         // 8. 验证委托权限范围
         assertEquals(
-                "health-profile:read health-goals:read",
+                "health-profile:read health-goals:read"
+                        + " user-location:read",
                 firstDelegation.get("scope")
         );
 

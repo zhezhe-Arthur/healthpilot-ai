@@ -25,14 +25,44 @@ import java.util.UUID;
  */
 public class DelegationJwtService {
 
-    // 当前允许的业务权限
+    // 健康画像只读权限
     public static final String HEALTH_PROFILE_READ =
             "health-profile:read";
-    public static final String HEALTH_GOALS_READ = "health-goals:read";
-    private static final String CHAT_READ = HEALTH_PROFILE_READ + " " + HEALTH_GOALS_READ;
+
+    // 健康目标只读权限
+    public static final String HEALTH_GOALS_READ =
+            "health-goals:read";
+
+    // 用户所在地只读权限
+    public static final String USER_LOCATION_READ =
+            "user-location:read";
+
+    // 原有聊天权限组合
+    private static final String LEGACY_CHAT_READ =
+            HEALTH_PROFILE_READ + " "
+                    + HEALTH_GOALS_READ;
+
+    // 新的聊天权限组合
+    private static final String CHAT_READ =
+            HEALTH_PROFILE_READ + " "
+                    + HEALTH_GOALS_READ + " "
+                    + USER_LOCATION_READ;
+
+    // 允许的委托权限
     private static final Set<String> READ_GRANTS = Set.of(
-            HEALTH_PROFILE_READ, HEALTH_GOALS_READ, CHAT_READ,
-            HEALTH_GOALS_READ + " " + HEALTH_PROFILE_READ);
+
+            HEALTH_PROFILE_READ,
+
+            HEALTH_GOALS_READ,
+
+            USER_LOCATION_READ,
+
+            LEGACY_CHAT_READ,
+
+            HEALTH_GOALS_READ + " " + HEALTH_PROFILE_READ,
+
+            CHAT_READ
+    );
 
     private final RSAPrivateKey privateKey;
 
@@ -171,7 +201,7 @@ public class DelegationJwtService {
         return issue(userId, sessionId, HEALTH_PROFILE_READ);
     }
 
-    // 意图由 Python 判定，聊天请求只委托两项只读权限。
+    // 聊天请求委托画像、目标和所在地三项只读权限。
     public String issueForChat(Long userId, String sessionId) {
         return issue(userId, sessionId, CHAT_READ);
     }

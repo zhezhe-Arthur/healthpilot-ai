@@ -51,6 +51,26 @@ ENVIRONMENT_FIELDS = {
 }
 
 
+# 2.1 所在地不可用的提示
+LOCATION_MESSAGES = {
+
+    "location_required": (
+        "用户尚未确认所在区域，"
+        "请先完成所在区域设置"
+    ),
+
+    "location_invalid": (
+        "用户之前选择的所在区域已失效，"
+        "请重新选择并确认所在区域"
+    ),
+
+    "location_unavailable": (
+        "暂时无法获取用户已确认的所在区域，"
+        "请稍后重试"
+    ),
+}
+
+
 # 3. 公共健康搜索主题
 HEALTH_SEARCH_QUERIES = {
 
@@ -142,12 +162,12 @@ def get_environment(
     sunlight：当天日出日落信息。
     alerts：当前气象灾害预警。
 
-    不接受模型自行填写的经纬度或城市。
+    不接受模型自行填写的城市或经纬度。
     """
 
     context = runtime.context
 
-    # 检查服务是否可用
+    # 1. 检查环境服务
     if (
         context is None
         or context.service is None
@@ -158,17 +178,7 @@ def get_environment(
             "message": "环境查询服务暂时不可用",
         }
 
-    # 检查可信所在区域
-    if context.location is None:
-
-        return {
-            "status": "location_required",
-            "message": (
-                "用户尚未确认所在区域，"
-                "请先完成所在区域设置"
-            ),
-        }
-
+    # 2. 检查查询范围
     fields = ENVIRONMENT_FIELDS.get(scope)
 
     if fields is None:
@@ -177,7 +187,7 @@ def get_environment(
             "status": "invalid_scope",
         }
 
-    # 检查本轮工具调用预算
+    # 3. 检查本轮工具调用预算
     if not context.budget.claim(
         "environment"
     ):
@@ -187,24 +197,52 @@ def get_environment(
             "message": "本轮环境查询次数已达到限制",
         }
 
-    # 调用环境聚合服务
+    # 4. 惰性加载用户所在地
+    resolution = context.resolve_location()
+
+    # 所在地不可用时停止环境查询
+    if (
+        resolution.status != "available"
+        or resolution.location is None
+    ):
+
+        status = resolution.status
+
+        if status == "available":
+
+            status = "location_unavailable"
+
+        return {
+            "status": status,
+            "message": LOCATION_MESSAGES.get(
+                status,
+                "用户所在地暂时不可用",
+            ),
+        }
+
+    # 5. 获取可信区域
+    location = resolution.location
+
+    # 6. 调用环境聚合服务
     result = context.service.collect(
 
-        context.location,
+        location,
 
         fields=fields,
 
         forecast_days=7,
     )
 
+    # 7. 转换为模型可读取的数据
     data = project_environment(result)
 
-    # 检查实际可用的数据数量
+    # 8. 检查实际可用的环境数据
     available = any(
         getattr(result, name, None) is not None
         for name in fields
     )
 
+    # 9. 返回查询结果
     return {
 
         "status": (
@@ -212,6 +250,8 @@ def get_environment(
             if available
             else "unavailable"
         ),
+
+        "locationBasis": "用户已确认的所在区域",
 
         "data": data,
 

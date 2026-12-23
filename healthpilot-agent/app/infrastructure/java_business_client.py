@@ -13,6 +13,10 @@ from app.schemas.health_profile import (
     HealthProfileResponse,
 )
 
+from app.schemas.user_location import (
+    UserLocationResponse,
+)
+
 from app.infrastructure.service_auth import (
     AuthenticatedContext,
     ServiceAuthenticationError,
@@ -81,6 +85,10 @@ class JavaBusinessClient:
 
     HEALTH_PROFILE_PATH = (
         "/internal/api/v1/health-profile"
+    )
+
+    USER_LOCATION_PATH = (
+        "/internal/api/v1/user-location"
     )
 
     def __init__(self) -> None:
@@ -342,6 +350,7 @@ class JavaBusinessClient:
         if path not in (
             self.HEALTH_PROFILE_PATH,
             self.HEALTH_GOALS_PATH,
+            self.USER_LOCATION_PATH,
         ):
             raise ValueError(
                 "不允许访问该Java业务接口"
@@ -408,7 +417,32 @@ class JavaBusinessClient:
         except ValidationError:
             raise JavaBusinessResponseError("Java健康目标数据结构不合法") from None
 
-    # 8. 释放HTTP连接资源
+    # 8. 查询当前用户所在地
+    def get_user_location(
+            self,
+            context: AuthenticatedContext,
+    ) -> UserLocationResponse:
+
+        # 1. 获取Java业务数据
+        data = self._get(
+            path=self.USER_LOCATION_PATH,
+            context=context,
+        )
+
+        # 2. 校验所在地响应结构
+        try:
+
+            return UserLocationResponse.model_validate(
+                data
+            )
+
+        except ValidationError:
+
+            raise JavaBusinessResponseError(
+                "Java所在地数据结构不合法"
+            ) from None
+
+    # 9. 释放HTTP连接资源
     def close(self) -> None:
 
         self._client.close()

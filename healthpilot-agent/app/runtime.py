@@ -594,14 +594,25 @@ def run_weekly_plan(
             by_alias=True,
         )
 
-        # 由可信 Runtime 注入环境数据
-        if environment_context is not None:
-            payload["environmentContext"] = (
-                build_plan_environment(
-                    request.week_start_date,
-                    environment_context,
-                )
-            )
+        # 由可信 Runtime 构建计划环境上下文
+        plan_environment = build_plan_environment(
+            request.week_start_date,
+            environment_context,
+        )
+
+        # 注入模型输入
+        payload["environmentContext"] = plan_environment
+
+        # 记录环境接入状态，不打印用户具体位置
+        logger.info(
+            "七天计划环境感知状态：%s，数据覆盖：%s",
+            plan_environment.get("status"),
+            plan_environment.get(
+                "coverageStatus",
+                "none",
+            ),
+        )
+
         # 执行七天健康计划 Agent
         result = agent.invoke({
             "messages": [

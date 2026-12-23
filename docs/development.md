@@ -718,3 +718,33 @@ Zustand 通过 session generation、选择 revision 和列表请求序号隔离�
 本次实际验收：隔离源码副本编译和 Maven package 成功；原 GeoDatasetModuleTest 9项、新 GeoImportApplicationTest 3项共12项通过，0失败、0跳过。无业务认证配置的独立应用启动、事务代理及共享DataSource、缺少IMPORT确认停止、目标库不一致停止且连接关闭、业务组件扫描排除导入组件均已验证。Maven显式run入口实际启动 GeoImportApplication 并在 CANCEL 确认处按预期以退出码1失败，未连接数据库；默认 JAR Manifest Start-Class 确认为业务入口。首次离线打包缺少 Maven 插件缓存，经授权补齐依赖后最终打包成功。
 
 专用地理测试库凭据未在当前进程配置。本次未重跑原10项真实数据库测试及新增1项独立应用两次导入集成测试，仍需由用户运行专用测试脚本完成23项总验收。历史19项通过为此前记录。实际业务服务启动和正式数据库导入均待用户自行执行，本轮只验证默认类与组件扫描隔离。未修改V1～V11、静态地理数据或业务库数据，未暂存、提交或推送。
+
+### 17.7 Java 与 Python 所在地查询接口集成（2026-12-23）
+
+新增 `user-location:read` 只读委托权限，聊天委托权限组合由画像、目标扩展为画像、目标、所在地三项；旧的单权限及双权限组合继续保留在接受范围，避免破坏已有凭证契约。委托 JWT 本身仍只用于只读查询，Python 不能借该授权修改用户所在地。
+
+Java 新增 `GET /internal/api/v1/user-location`，从已验签的内部认证上下文取当前用户 ID，复用既有 `UserLocationService.getMyLocation`，不新增 Repository 或 Service。响应使用独立的 `InternalUserLocationResponse`，仅返回区域编码、名称、国家、省级、上级城市、经纬度和时区；前端 DTO 中的区域库 ID、完整行政路径、确认时间、版本及时间戳不向 Python 暴露。普通用户链仍对 `/internal/**` 全部拒绝。
+
+Python 侧新增 `app/schemas/user_location.py`：`UserLocationData` 对应跨服务契约，转换为第 16 阶段的环境模块 `LocationInfo`。`location_id` 由稳定的 `region_key` 经 SHA-256 生成 64 位十六进制，不依赖和风天气 Location ID。`UserLocationResponse` 校验 `configured`/`available`/`location` 三者一致性，并对时区执行 `ZoneInfo` 校验。`environment.py` 的 `LocationInfo` 名称、国家上限调整为 512，时区调整为 128，与 Java 地理库一致；`location_id` 仍为 64。
+
+`JavaBusinessClient` 新增 `USER_LOCATION_PATH`，并把该路径加入 `_get()` 白名单；`get_user_location()` 复用既有连接池、服务 JWT、委托 JWT、超时、响应大小及异常映射，仅新增 Pydantic 校验。`BusinessRequestContext.get_user_location()` 直接透传可信认证上下文。`make_environment_context()` 本次未改，何时查询所在地、何时注入环境上下文及异常降级留给 17.8、17.9。
+
+三种状态分别为：未设置（false/false）、设置过但区域已失效（true/false）、可用（true/true）。Java 不可用、认证失败或结构错误时抛出原有异常，不伪装成“用户未设置所在地”。本阶段不新增数据库表、Flyway 迁移或第三方依赖。
+
+实现状态：Java 主源码与 34 个测试源码全量编译通过（JDK 17，本地 Maven 依赖，未运行测试）；Python 以脚本验证正常/未设置/失效/非法组合/非法时区与转换结果，均符合预期。`AgentHttpBoundaryTest` 两处委托 scope 断言已同步为三项组合，否则会因契约变化误报失败。未启动 Java、MySQL、Redis，未执行真实内部接口调用，新增权限、跨用户隔离、状态语义及 Python 转换的集中验收按约定并入 17.10。未暂存、提交或推送。
+
+### 17.8 健康咨询 Agent 环境感知接入（2026-12-23）
+
+`runtime_context.py` 新增 `RequestLocationResolver`，实现请求级所在地惰性加载：构造 `EnvironmentToolContext` 时不访问 Java，只有 `get_environment` 被真正调用时才查询一次，并用 `Lock` 保证同一请求内多个并行环境工具共享同一结果。锁只保护本轮单例，不是跨请求缓存，用户修改所在地后下一轮会重新读取。
+
+四种状态区分明确：`available`（有效所在地）、`location_required`（未设置）、`location_invalid`（设置过但区域失效）、`location_unavailable`（Java 失败或数据异常）。`JavaBusinessClientError` 只记录异常类型，凭证与位置对象不落日志。
+
+`EnvironmentToolContext` 新增 `location_resolver` 与 `resolve_location()`：显式传入的 `location` 优先（兼容第 16 阶段内部调用与既有测试），没有解析器时返回 `location_required`。`make_environment_context()` 仅在环境服务可用且 `location` 为空时创建解析器，`loader=self.get_user_location` 传函数引用而非调用结果，这是惰性加载的关键；`location` 已存在或环境服务缺失时不创建，避免无意义查询。
+
+`agent_tools.py` 新增 `LOCATION_MESSAGES` 映射三种所在地区状态文案；`get_environment` 的执行顺序改为：服务检查 → scope 校验 → 预算扣减 → 惰性解析所在地 → 聚合查询 → 数据裁剪。所在地不可用时直接返回对应状态，不调用环境服务；返回体新增 `locationBasis`，声明数据基于用户已确认的所在区域。工具参数仍是单个 `scope` 枚举，模型无法传入 userId、城市或经纬度。
+
+`health_agent.py` 的环境感知规则扩展为 12 条，覆盖按需调用、不猜测位置、五种状态分别处理、数据不可用时不编造、不把无预警当绝对安全、日出日落仅为理论白昼、历史环境数据不代表当前、不写画像不改计划等约束。`create_health_agent()`、`runtime.py`、`chat.py`、Checkpoint 及 Java 服务均未修改。
+
+委托凭证、客户端、请求级预算和位置加载器只存在于 Runtime Context，不写入 Agent State 或 Checkpoint；但工具返回的环境信息与模型回答仍会作为历史消息持久化，因此提示词要求不得把历史环境数据当作当前数据。本阶段不新增数据库迁移与第三方依赖。
+
+实现状态：Python `app` 全量字节码编译通过；`tests/infrastructure/test_environment_module.py` 17 项全部通过；另以脚本验证四种状态、请求内复用（5 次调用仅 1 次访问 Java）、8 线程并发仅 1 次访问、显式 location 优先、三态工具返回文案、预算耗尽与非法 scope。未启动 Java/MySQL/Redis，未做真实模型对话与端到端联调，集中验收并入 17.10。未暂存、提交或推送。

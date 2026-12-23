@@ -1,3 +1,5 @@
+import logging
+
 from dataclasses import dataclass, field
 
 from app.infrastructure.service_auth import (
@@ -6,6 +8,7 @@ from app.infrastructure.service_auth import (
 
 from app.infrastructure.java_business_client import (
     JavaBusinessClient,
+    JavaBusinessClientError,
 )
 
 from app.schemas.health_goal import HealthGoalResponse
@@ -13,8 +16,12 @@ from app.schemas.health_profile import (
     HealthProfileResponse,
 )
 
+from app.schemas.user_location import (
+    UserLocationResponse,
+)
+
 from threading import Lock
-from typing import Any
+from typing import Any, Callable, Literal
 
 from app.services.environment_service import (
     EnvironmentService,
@@ -23,6 +30,112 @@ from app.services.environment_service import (
 from app.schemas.environment import (
     LocationInfo,
 )
+
+logger = logging.getLogger(__name__)
+
+
+# 1. 用户所在地查询状态
+LocationStatus = Literal[
+    "available",
+    "location_required",
+    "location_invalid",
+    "location_unavailable",
+]
+
+
+@dataclass(frozen=True)
+class LocationResolution:
+    """请求级所在地查询结果。"""
+
+    status: LocationStatus
+
+    location: LocationInfo | None = field(
+        default=None,
+        repr=False,
+    )
+
+
+class RequestLocationResolver:
+    """
+    单次 Agent 请求的所在地解析器。
+
+    首次使用时查询 Java 服务，
+    后续工具调用复用本轮查询结果。
+    """
+
+    def __init__(
+        self,
+        loader: Callable[[], UserLocationResponse],
+    ) -> None:
+
+        self._loader = loader
+
+        self._lock = Lock()
+
+        self._result: LocationResolution | None = None
+
+    # 1. 获取所在地
+    def resolve(self) -> LocationResolution:
+
+        with self._lock:
+
+            # 已经查询过，直接复用
+            if self._result is not None:
+
+                return self._result
+
+            # 首次查询
+            self._result = self._load()
+
+            return self._result
+
+    # 2. 实际访问 Java
+    def _load(self) -> LocationResolution:
+
+        try:
+
+            response = self._loader()
+
+            # 尚未设置所在地
+            if not response.configured:
+
+                return LocationResolution(
+                    status="location_required",
+                )
+
+            # 用户原有所在地已经失效
+            if not response.available:
+
+                return LocationResolution(
+                    status="location_invalid",
+                )
+
+            # 转换为标准环境位置
+            location = response.to_location_info()
+
+            if location is None:
+
+                return LocationResolution(
+                    status="location_unavailable",
+                )
+
+            return LocationResolution(
+                status="available",
+                location=location,
+            )
+
+        except JavaBusinessClientError as exc:
+
+            # 只记录异常类型，不输出凭证和所在地
+            logger.warning(
+                "用户所在地查询失败: %s",
+                type(exc).__name__,
+            )
+
+            return LocationResolution(
+                status="location_unavailable",
+            )
+
 
 class EnvironmentToolBudget:
     """单次 Agent 请求的环境工具调用预算。"""
@@ -80,6 +193,34 @@ class EnvironmentToolContext:
         repr=False,
     )
 
+    # 本轮所在地惰性加载器
+    location_resolver: RequestLocationResolver | None = field(
+        default=None,
+        repr=False,
+    )
+
+    # 获取本轮可信所在地
+    def resolve_location(self) -> LocationResolution:
+
+        # 内部调用或测试已经显式提供位置
+        if self.location is not None:
+
+            return LocationResolution(
+                status="available",
+                location=self.location,
+            )
+
+        # 没有可用的查询组件
+        if self.location_resolver is None:
+
+            return LocationResolution(
+                status="location_required",
+            )
+
+        # 惰性查询所在地
+        return self.location_resolver.resolve()
+
+
 @dataclass(frozen=True)
 class BusinessRequestContext:
     """
@@ -114,11 +255,27 @@ class BusinessRequestContext:
     def make_environment_context(
             self,
     ) -> EnvironmentToolContext:
+
+        location_resolver = None
+
+        # 环境服务可用且没有直接提供位置时，
+        # 创建本次请求独立的所在地加载器。
+        if (
+            self.environment_service is not None
+            and self.location is None
+        ):
+
+            location_resolver = RequestLocationResolver(
+                loader=self.get_user_location,
+            )
+
         return EnvironmentToolContext(
 
             service=self.environment_service,
 
             location=self.location,
+
+            location_resolver=location_resolver,
         )
 
 
@@ -138,3 +295,11 @@ class BusinessRequestContext:
 
     def get_health_goals(self) -> list[HealthGoalResponse]:
         return self.java_client.get_health_goals(self.auth_context)
+
+    def get_user_location(
+        self,
+    ) -> UserLocationResponse:
+
+        return self.java_client.get_user_location(
+            self.auth_context
+        )

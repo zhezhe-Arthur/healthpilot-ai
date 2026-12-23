@@ -109,6 +109,15 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/internal/api/v1/health-goals")
                         .hasAuthority("SCOPE_" + DelegationJwtService.HEALTH_GOALS_READ)
 
+                        // 查询当前委托用户的所在地
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/internal/api/v1/user-location"
+                        ).hasAuthority(
+                                "SCOPE_"
+                                        + DelegationJwtService.USER_LOCATION_READ
+                        )
+
                         // 未明确授权的内部接口全部禁止访问
                         .anyRequest().denyAll()
                 )

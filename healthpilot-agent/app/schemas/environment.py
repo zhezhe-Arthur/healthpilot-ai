@@ -73,13 +73,13 @@ class LocationInfo(EnvironmentBaseModel):
     # 地区名称
     name: str = Field(
         min_length=1,
-        max_length=100,
+        max_length=512,
     )
 
     # 国家或地区名称
     country: str = Field(
         min_length=1,
-        max_length=100,
+        max_length=512,
     )
 
     # 国家编码，例如 CN
@@ -109,7 +109,7 @@ class LocationInfo(EnvironmentBaseModel):
     # IANA 时区，例如 Asia/Shanghai
     timezone: str = Field(
         min_length=1,
-        max_length=100,
+        max_length=128,
     )
 
 
