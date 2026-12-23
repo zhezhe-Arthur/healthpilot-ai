@@ -5,17 +5,11 @@ import com.healthpilot.server.location.entity.UserLocationEntity;
 import java.time.LocalDateTime;
 
 /**
- * 用户已确认的所在地响应。
+ * 用户所在地响应。
  */
 public record UserLocationResponse(
 
-        String countryCode,
-
-        String province,
-
-        String city,
-
-        String district,
+        Long regionId,
 
         LocalDateTime confirmedAt,
 
@@ -33,13 +27,7 @@ public record UserLocationResponse(
 
         return new UserLocationResponse(
 
-                entity.getCountryCode(),
-
-                entity.getProvince(),
-
-                entity.getCity(),
-
-                entity.getDistrict(),
+                entity.getRegionId(),
 
                 entity.getConfirmedAt(),
 

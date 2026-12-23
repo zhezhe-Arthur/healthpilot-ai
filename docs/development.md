@@ -708,3 +708,13 @@ Zustand 通过 session generation、选择 revision 和列表请求序号隔离�
 本版 36,670 条，国家及地区250、一级区域3,803、城市29,770、区县2,847。大陆官方省级31、地级333、县级2,847及4个直辖市查询节点，中文规范名覆盖100%，地区代表点和 IANA 时区覆盖100%。坐标以 GeoNames WGS84 为主，68个区县通过Wikidata行政代码、中文名和上级联查补齐。民政部基准为2025年末并纳入2026年岑岭县、草湖市；重庆使用两江新区现行代码。全部32,615可选节点的坐标/时区/父链及36,670条字段结构集中校验通过，重点13组与全球20国抽样通过，结果 PASS_WITH_WARNINGS。国际中文覆盖不足、1,050条停用、42个较远父级点、23条历史承继点、尚未采用2026年末全量表和缺少多边形实测仍为边界，详见数据README和metadata。
 
 阶段17.2可进入geo_regions数据库设计。数据库迁移、初始化导入、Java地区查询、用户所在地、Agent上下文注入及React选择器属于后续阶段，当前没有执行。既有V8及业务源码未因数据资源建设修改。
+
+### 17.3.6 独立地理数据导入入口（2026-12-23）
+
+本阶段用户此前已验证 V1～V11 Flyway 迁移、region_id 位置实体适配及地理模块19项测试。原脚本调用 HealthPilotServerApplication，初始化全量业务组件时因缺少 JWT_SECRET_BASE64 失败。本次修复将命令行导入入口设为 `com.healthpilot.geoimport.GeoImportApplication`，该类位于业务 `com.healthpilot.server` 扫描范围之外，使用 `@Configuration`、`@Import` 及 `@EnableTransactionManagement` 显式注册 GeoDatasetLoader、GeoImportRepository、GeoImportService、GeoImportRunner 和 DataSource、JdbcTemplate、DataSourceTransactionManager。独立容器采用 `geo-import.yml`，没有业务组件扫描、自动配置、Flyway迁移或Web服务器；必须提供 DB_URL、DB_USERNAME、DB_PASSWORD，数据库表由已执行的迁移预先准备。
+
+导入组件移除原自动扫描注解，业务入口删除旧导入开关及其退出分支。默认 Maven start-class 和可执行 JAR Start-Class 仍为 HealthPilotServerApplication；导入脚本通过 `spring-boot.run.main-class` 显式选择独立入口。现有 Runner 的非Web、必填参数、IMPORT确认及实际数据库Catalog校验继续执行，正常返回后独立容器关闭，异常以非零退出。导入 Service 的事务方法和 Repository 的版本锁、幂等、回滚、批量写入等业务逻辑保持原样，JDBC与事务管理器绑定同一个DataSource。
+
+本次实际验收：隔离源码副本编译和 Maven package 成功；原 GeoDatasetModuleTest 9项、新 GeoImportApplicationTest 3项共12项通过，0失败、0跳过。无业务认证配置的独立应用启动、事务代理及共享DataSource、缺少IMPORT确认停止、目标库不一致停止且连接关闭、业务组件扫描排除导入组件均已验证。Maven显式run入口实际启动 GeoImportApplication 并在 CANCEL 确认处按预期以退出码1失败，未连接数据库；默认 JAR Manifest Start-Class 确认为业务入口。首次离线打包缺少 Maven 插件缓存，经授权补齐依赖后最终打包成功。
+
+专用地理测试库凭据未在当前进程配置。本次未重跑原10项真实数据库测试及新增1项独立应用两次导入集成测试，仍需由用户运行专用测试脚本完成23项总验收。历史19项通过为此前记录。实际业务服务启动和正式数据库导入均待用户自行执行，本轮只验证默认类与组件扫描隔离。未修改V1～V11、静态地理数据或业务库数据，未暂存、提交或推送。

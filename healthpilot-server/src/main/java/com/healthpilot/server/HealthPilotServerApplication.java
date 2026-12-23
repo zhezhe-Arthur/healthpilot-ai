@@ -7,9 +7,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 public class HealthPilotServerApplication {
     // 启动 Spring Boot 应用
     public static void main(String[] args) {
-        SpringApplication.run(
-            HealthPilotServerApplication.class,
-            args
-        );
+
+        SpringApplication.run(HealthPilotServerApplication.class, args);
     }
 }

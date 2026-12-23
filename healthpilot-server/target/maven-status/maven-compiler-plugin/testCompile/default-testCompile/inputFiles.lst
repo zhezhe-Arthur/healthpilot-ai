@@ -1,3 +1,4 @@
+D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\geoimport\GeoImportApplicationTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\agent\AgentClientTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\agent\AgentControllerTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\agent\AgentHttpBoundaryTest.java
@@ -17,6 +18,8 @@ D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\aut
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\auth\SessionLifecycleTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\auth\SignedCredentialTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\auth\UserSecurityTest.java
+D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\geo\importer\GeoDatasetModuleTest.java
+D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\geo\importer\GeoImportModuleTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\health\HealthControllerTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\healthgoal\HealthGoalControllerTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\healthplan\AgentPlanContractTest.java

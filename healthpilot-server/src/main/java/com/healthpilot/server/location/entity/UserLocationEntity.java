@@ -7,6 +7,8 @@ import java.time.ZoneOffset;
 
 /**
  * 用户已确认的所在地。
+ *
+ * 通过 regionId 关联全球地理区域基础数据。
  */
 @Entity
 @Table(name = "user_locations")
@@ -14,35 +16,27 @@ public class UserLocationEntity {
 
     // 1. 用户主键
     @Id
-    @Column(name = "user_id", nullable = false, updatable = false)
+    @Column(
+            name = "user_id",
+            nullable = false,
+            updatable = false
+    )
     private Long userId;
 
-    // 2. 国家编码
-    @Column(name = "country_code", nullable = false, length = 2)
-    private String countryCode;
+    // 2. 地理区域 ID
+    @Column(name = "region_id", nullable = false)
+    private Long regionId;
 
-    // 3. 省份
-    @Column(length = 100)
-    private String province;
-
-    // 4. 城市
-    @Column(nullable = false, length = 100)
-    private String city;
-
-    // 5. 区县
-    @Column(length = 100)
-    private String district;
-
-    // 6. 用户确认时间
+    // 3. 用户确认时间
     @Column(name = "confirmed_at", nullable = false)
     private LocalDateTime confirmedAt;
 
-    // 7. 乐观锁
+    // 4. 乐观锁
     @Version
     @Column(nullable = false)
     private Long version;
 
-    // 8. 创建时间
+    // 5. 创建时间
     @Column(
             name = "created_at",
             nullable = false,
@@ -50,58 +44,52 @@ public class UserLocationEntity {
     )
     private LocalDateTime createdAt;
 
-    // 9. 更新时间
+    // 6. 更新时间
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 
-    // 10. JPA 无参构造函数
+    // 7. JPA 无参构造函数
     protected UserLocationEntity() {
     }
 
-    // 11. 创建用户所在地
+    // 8. 创建用户所在地
     public UserLocationEntity(
             Long userId,
-            String countryCode,
-            String province,
-            String city,
-            String district
+            Long regionId
     ) {
+
+        if (userId == null || userId <= 0) {
+            throw new IllegalArgumentException(
+                    "用户 ID 不合法"
+            );
+        }
 
         this.userId = userId;
 
-        confirmLocation(
-                countryCode,
-                province,
-                city,
-                district
-        );
+        confirmLocation(regionId);
     }
 
-    // 12. 更新并确认所在地
-    public void confirmLocation(
-            String countryCode,
-            String province,
-            String city,
-            String district
-    ) {
+    // 9. 更新并确认所在地
+    public void confirmLocation(Long regionId) {
 
-        this.countryCode = countryCode;
-        this.province = province;
-        this.city = city;
-        this.district = district;
+        if (regionId == null || regionId <= 0) {
+            throw new IllegalArgumentException(
+                    "地理区域 ID 不合法"
+            );
+        }
 
-        this.confirmedAt = LocalDateTime.now(
-                ZoneOffset.UTC
-        );
+        this.regionId = regionId;
+
+        this.confirmedAt =
+                LocalDateTime.now(ZoneOffset.UTC);
     }
 
-    // 13. 持久化生命周期
+    // 10. 持久化生命周期
     @PrePersist
     protected void onCreate() {
 
-        LocalDateTime now = LocalDateTime.now(
-                ZoneOffset.UTC
-        );
+        LocalDateTime now =
+                LocalDateTime.now(ZoneOffset.UTC);
 
         this.createdAt = now;
         this.updatedAt = now;
@@ -110,30 +98,17 @@ public class UserLocationEntity {
     @PreUpdate
     protected void onUpdate() {
 
-        this.updatedAt = LocalDateTime.now(
-                ZoneOffset.UTC
-        );
+        this.updatedAt =
+                LocalDateTime.now(ZoneOffset.UTC);
     }
 
-    // 14. Getter
+    // 11. Getter
     public Long getUserId() {
         return userId;
     }
 
-    public String getCountryCode() {
-        return countryCode;
-    }
-
-    public String getProvince() {
-        return province;
-    }
-
-    public String getCity() {
-        return city;
-    }
-
-    public String getDistrict() {
-        return district;
+    public Long getRegionId() {
+        return regionId;
     }
 
     public LocalDateTime getConfirmedAt() {

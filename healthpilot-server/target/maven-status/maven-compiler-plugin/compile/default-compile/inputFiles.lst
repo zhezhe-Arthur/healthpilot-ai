@@ -1,3 +1,4 @@
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\geoimport\GeoImportApplication.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\agent\client\AgentClient.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\agent\controller\AgentController.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\agent\controller\AgentConversationController.java
@@ -53,6 +54,18 @@ D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\con
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\config\PasswordConfig.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\config\SecurityConfig.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\config\ServiceAuthConfig.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\geo\importer\dto\GeoAliasImportRow.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\geo\importer\dto\GeoDataset.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\geo\importer\dto\GeoDatasetMetadata.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\geo\importer\dto\GeoDatasetState.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\geo\importer\dto\GeoRegionImportResult.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\geo\importer\dto\GeoRegionImportRow.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\geo\importer\GeoDatasetLoader.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\geo\importer\repository\GeoImportRepository.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\geo\importer\runner\GeoImportRunner.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\geo\importer\service\GeoImportService.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\geo\importer\support\GeoAliasNormalizer.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\geo\importer\support\GeoDatasetVersion.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\health\HealthController.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\health\HealthService.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\health\HealthStatusResponse.java
@@ -89,6 +102,10 @@ D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\hea
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\healthprofile\exception\HealthProfileBusinessException.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\healthprofile\repository\HealthProfileRepository.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\healthprofile\service\HealthProfileService.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\location\dto\UserLocationRequest.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\location\dto\UserLocationResponse.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\location\entity\UserLocationEntity.java
+D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\location\repository\UserLocationRepository.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\user\controller\UserController.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\user\dto\UserMeResponse.java
 D:\AI\healthpilot-ai\healthpilot-server\src\main\java\com\healthpilot\server\user\entity\UserEntity.java

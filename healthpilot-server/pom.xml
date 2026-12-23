@@ -21,6 +21,8 @@
 
     <properties>
         <java.version>17</java.version>
+        <!-- 默认运行和打包入口始终为业务服务；导入脚本显式覆盖 run 入口。 -->
+        <start-class>com.healthpilot.server.HealthPilotServerApplication</start-class>
         <!-- 修复Jackson 3反序列化相关漏洞 -->
         <jackson-bom.version>3.1.8</jackson-bom.version>
 
