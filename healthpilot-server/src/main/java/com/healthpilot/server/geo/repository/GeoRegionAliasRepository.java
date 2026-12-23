@@ -31,7 +31,6 @@ public interface GeoRegionAliasRepository
             SELECT r
             FROM GeoRegionEntity r
             WHERE r.enabled = true
-              AND r.selectable = true
               AND EXISTS (
                   SELECT a.id
                   FROM GeoRegionAliasEntity a

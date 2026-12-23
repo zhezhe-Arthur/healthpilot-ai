@@ -104,8 +104,16 @@ public class GeoRegionService {
 
         validateSearchArguments(keyword, limit);
 
-        String normalizedKeyword =
-                GeoAliasNormalizer.normalize(keyword);
+        String normalizedKeyword;
+
+        try {
+            normalizedKeyword = GeoAliasNormalizer.normalize(keyword);
+        } catch (IllegalArgumentException exception) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "搜索关键词不合法或超出长度限制"
+            );
+        }
 
         if (normalizedKeyword.isBlank()) {
             return List.of();
