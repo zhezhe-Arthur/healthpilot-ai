@@ -18,6 +18,7 @@ D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\aut
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\auth\SessionLifecycleTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\auth\SignedCredentialTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\auth\UserSecurityTest.java
+D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\geo\GeoLocationModuleTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\geo\importer\GeoDatasetModuleTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\geo\importer\GeoImportModuleTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\health\HealthControllerTest.java
@@ -27,6 +28,7 @@ D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\hea
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\healthplan\HealthPlanServiceTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\healthprofile\HealthDataRepositoryTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\healthprofile\HealthProfileControllerTest.java
+D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\location\InternalUserLocationTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\support\IsolatedTestInitializer.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\user\UserRepositoryTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\weeklyassessment\WeeklyAssessmentDatabaseTest.java

@@ -748,3 +748,46 @@ Python 侧新增 `app/schemas/user_location.py`：`UserLocationData` 对应跨�
 委托凭证、客户端、请求级预算和位置加载器只存在于 Runtime Context，不写入 Agent State 或 Checkpoint；但工具返回的环境信息与模型回答仍会作为历史消息持久化，因此提示词要求不得把历史环境数据当作当前数据。本阶段不新增数据库迁移与第三方依赖。
 
 实现状态：Python `app` 全量字节码编译通过；`tests/infrastructure/test_environment_module.py` 17 项全部通过；另以脚本验证四种状态、请求内复用（5 次调用仅 1 次访问 Java）、8 线程并发仅 1 次访问、显式 location 优先、三态工具返回文案、预算耗尽与非法 scope。未启动 Java/MySQL/Redis，未做真实模型对话与端到端联调，集中验收并入 17.10。未暂存、提交或推送。
+
+### 17.9 Weekly Plan Agent 环境感知接入（2026-12-23）
+
+新增 `app/services/plan_environment.py`，由 Runtime 构建计划环境上下文并以 `environmentContext` 注入七天计划模型输入。`build_plan_environment(week_start_date, context)` 复用 17.8 的 `RequestLocationResolver` 获取可信所在地，模型无法传入城市、经纬度或用户 ID。
+
+时间窗口确定性计算：`usable_start = max(目标周周一, 所在地当地今天)`，`usable_end = min(目标周周日, 当地今天 + 6 天)`。交集为空时返回 `outside_forecast_window`，不调用任何环境 API。所在地时区通过 `ZoneInfo` 解析，无效时返回 `location_invalid`。预算沿用请求级 `EnvironmentToolBudget`，用尽时返回 `limit_reached`。
+
+数据覆盖按字段分别计算：`weather_forecast`、`air_quality_forecast` 的 `daily` 与 `sunlight` 的 `local_date` 各自只保留落在可用窗口内的日期，缺失记入 `coverage[name].missingDates` 与 `data.unavailable`。空气质量预报不足七天时不补造数据，`coveredDates` 直接反映上游实际返回。整体 `coverageStatus` 为 `complete`（三个字段均无缺失）、`partial`（至少一个字段有数据）或 `none`。
+
+`runtime.run_weekly_plan()` 在调用 Agent 前注入上述上下文，并以 `logger.info` 记录状态与覆盖情况，只输出 `status` 与 `coverageStatus`，不输出地名、区域编码、坐标或凭证。聚合服务异常时捕获异常并只记录异常类型，返回 `unavailable` 与“计划环境数据暂时不可用”，计划本身仍按原流程生成。用户未设置所在地时返回 `location_required` 并继续生成普通健康计划。
+
+本阶段未修改计划生成、草稿调整（ADJUST）、`check_weekly_plan` 确定性校验、安全审查与用户确认机制，也未新增数据库迁移或第三方依赖。实现状态：`app` 字节码编译通过，端到端验证并入 17.10。
+
+### 17.10 地理区域与环境感知集中验收（2026-12-24）
+
+开发基准提交声明为 `d37841a`。本轮只做后端集中验收，不开发前端与移动端，不新增业务功能，不暂存或提交 Git。
+
+**新增 Java 测试**
+
+- `src/test/java/com/healthpilot/server/geo/GeoLocationModuleTest.java`（12 项）：国家及地区列表、国家→省→市→区县级联、中文/英文/别名/前缀搜索、停用与不存在区域处理、关键字长度与 `limit` 边界、区域详情经纬度时区与 4 层完整路径、另一国家路径独立、非法 `regionId`、`GeoAliasNormalizer` 归一化。数据由事务内最小样本写入，`SELECT DATABASE()` 断言连接的是 `healthpilot_test_db`。
+- `src/test/java/com/healthpilot/server/location/InternalUserLocationTest.java`（14 项 + 1 参数化 4 例，共 18 次执行）：首次设置/修改/重复读取、未设置状态、拒绝不存在/停用/不可选（国家、省级）区域、区域停用后保留记录并返回 `available=false`、跨用户隔离；内部所在地接口的合法 Service JWT + Delegation JWT 访问、缺少 `user-location:read` 时 403、普通用户 access token 与未绑定委托 401、`userId`/`regionId` 查询参数不能篡改身份、撤销与过期会话 401、三种状态返回、响应字段与 Python Schema 逐字段对齐、不泄露 `userId`/`regionId`/`path`/时间戳、`Cache-Control: no-store`、非 GET 方法拒绝、原有画像与目标委托权限回归。
+
+**新增 Python 测试**
+
+`tests/infrastructure/test_environment_integration.py` 共 63 项，分四组：Java 所在地响应解析（字段映射、`sha256("geo:" + region_key)`、非法经纬度/时区/国家码/多余字段、结构不一致、客户端异常映射）；请求级解析器（惰性、请求内仅一次、8 线程并发仅一次、不同请求隔离、用户改所在地后新请求取新值、Java 异常降级）；Health Agent 环境感知（工具参数仅 `scope`、字段映射 5 组、预算 3 次、无所在地不调服务、全字段缺失降级、返回体无凭证与区域标识、Checkpoint 不含请求级上下文、跨用户隔离）；Weekly Plan 环境感知（自动获取并注入、complete/partial/none、不足七天不补造、过去日期过滤、超出预报窗口不调 API、所在地时区决定预报窗口、无效时区、无所在地仍生成计划、服务异常仍生成计划、ADJUST 行为不变、日志不含地名与凭证）。
+
+**发现并修复的缺陷**
+
+`GeoRegionAliasRepository.searchExact` 的 JPQL 缺少 `AND r.selectable = true`，导致精确匹配可返回国家、省级等不可选择区域，与 `GeoRegionService` “搜索只返回可保存所在地”的契约不符（`searchPrefix` 已有该条件）。已按最小范围补齐条件，`searchOnlyReturnsSelectableRegions` 用例锁定该行为。未做其他重构。
+
+**新增集中测试脚本**
+
+- `healthpilot-server/scripts/test_geo_location_module.ps1`：`SecureString` 交互输入测试库密码，只写入当前进程的 `DB_USERNAME` / `TEST_DB_PASSWORD`（兼容 `HP_TEST_DB_*`），结束后恢复原值并释放 BSTR；优先 `mvnw.cmd`，否则使用 PATH 中的 `mvn`；运行地理、所在地、内部鉴权与委托边界测试，并从 surefire 报告汇总通过/失败/跳过。
+- `healthpilot-agent/scripts/test_environment_module.ps1`：使用 `.venv`，默认 `-m "not live"` 排除真实 API 用例，运行既有环境模块测试与新增集成测试，支持 `-Keyword` 定向与 `-Full` 全量。
+
+**验证结果（区分类型）**
+
+- 静态检查：新增两个 Java 测试文件用 JDK 17 `javac` 针对 `target/classes`、`target/test-classes` 与本地 Maven 依赖编译通过，无警告阻塞。
+- Mock 测试：Python 新增 63 项通过；既有 `test_environment_module.py` 17 项通过；两者合计 80 项通过、2 项 live 排除，0 失败、0 跳过（`tests/conftest.py` 的离线边界拦截全部 HTTP/Redis）。
+- 数据库集成测试：本轮未运行。当前机器无 Maven 可执行文件（项目无 Maven Wrapper），且未获得 `healthpilot_test_db` 密码，按约定不猜测密码、不影响正式库。两个 Java 测试类已就绪，待人工用上述脚本执行。
+- 真实业务联调：未运行。未启动 Java、MySQL、Redis，未调用真实模型、QWeather 或 Tavily，未验证 Python→Java 真实内部接口与七天计划真实生成链路。
+
+未暂存、提交或推送。

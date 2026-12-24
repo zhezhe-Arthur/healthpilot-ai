@@ -6,8 +6,11 @@ com\healthpilot\server\auth\RedisReplayProtectionTest.class
 com\healthpilot\server\agent\AgentPersistenceModuleTest$TestConfig.class
 com\healthpilot\server\auth\SignedCredentialTest.class
 com\healthpilot\geoimport\GeoImportApplicationTest.class
+com\healthpilot\server\geo\GeoLocationModuleTest.class
 com\healthpilot\server\agent\AgentPersistenceModuleTest.class
 com\healthpilot\server\agent\AgentTransportConfigTest.class
+com\healthpilot\server\location\InternalUserLocationTest.class
+com\healthpilot\server\location\InternalUserLocationTest$Login.class
 com\healthpilot\server\auth\InternalSecurityIntegrationTest$Login.class
 com\healthpilot\server\auth\InternalServiceAuthenticationFilterTest.class
 com\healthpilot\server\geo\importer\GeoImportModuleTest$TestConfig.class

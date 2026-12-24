@@ -89,7 +89,10 @@ public class GeoRegionService {
     }
 
     /**
-     * 搜索允许用户选择的地理区域。
+     * 搜索已启用的地理区域（含国家、省级等不可选区域）。
+     *
+     * 是否可作为最终所在地由 UserLocationService 在保存时校验，
+     * 搜索只负责按 enabled 展示候选。
      *
      * 1. 关键词标准化。
      * 2. 精确匹配优先。

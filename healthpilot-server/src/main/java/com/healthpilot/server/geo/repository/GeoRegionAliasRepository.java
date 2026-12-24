@@ -26,6 +26,9 @@ public interface GeoRegionAliasRepository
 
     /**
      * 精确匹配区域别名。
+     *
+     * 只按 enabled 过滤，国家、省级等区域仍可被搜索；
+     * 是否可作为最终所在地由 UserLocationService 在保存时校验 selectable。
      */
     @Query("""
             SELECT r
@@ -57,7 +60,6 @@ public interface GeoRegionAliasRepository
             SELECT r
             FROM GeoRegionEntity r
             WHERE r.enabled = true
-              AND r.selectable = true
               AND EXISTS (
                   SELECT a.id
                   FROM GeoRegionAliasEntity a
