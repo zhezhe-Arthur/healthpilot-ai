@@ -29,7 +29,15 @@ def test_adjust_same_week_draft_preserves_context_and_revision(guard):
     assert result.status == "READY"
     assert result.route.target == RouteTarget.ADJUST_PLAN
     actual = json.loads(agent.invoke.call_args.args[0]["messages"][0]["content"])
-    assert actual == WeeklyPlanRequest.model_validate(request).model_dump(by_alias=True, mode="json")
+    assert actual == {
+        **WeeklyPlanRequest.model_validate(request).model_dump(by_alias=True, mode="json"),
+        "environmentContext": {
+            "status": "unavailable",
+            "weekStartDate": "2026-11-30",
+            "weekEndDate": "2026-12-06",
+            "reason": "环境查询服务不可用",
+        },
+    }
     assert actual["targetPlan"]["plan"]["weekStartDate"] == actual["weekStartDate"]
     assert actual["previousPlan"]["weekStartDate"] == "2026-11-23"
     assert actual["targetPlan"]["plan"]["items"][0]["targetQuantity"] == "15"

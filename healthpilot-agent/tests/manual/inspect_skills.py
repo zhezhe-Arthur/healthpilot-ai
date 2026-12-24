@@ -1,24 +1,12 @@
-from app.agent.health_agent import health_agent
+from langgraph.checkpoint.memory import InMemorySaver
 
+from app.agent.health_agent import create_health_agent
+from app.memory.checkpointer import build_thread_config, create_thread_id
 
-# def main():
-#     result = health_agent.invoke({
-#         "messages": [
-#             {
-#                 "role": "user",
-#                 "content": (
-#                     "请介绍你在 HealthPilot AI 中的职责，"
-#                     "并说明如何为用户制定健康计划。"
-#                 ),
-#             }
-#         ]
-#     })
-#
-#     print("========== Agent 回复 ==========")
-#     print(result["messages"][-1].content)
 
 def main():
-    result = health_agent.invoke({
+    agent = create_health_agent(InMemorySaver())
+    result = agent.invoke({
         "messages": [
             {
                 "role": "user",
@@ -31,7 +19,7 @@ def main():
                 )
             }
         ]
-    })
+    }, config=build_thread_config(create_thread_id()))
 
     print("========== 工具调用 ==========")
 

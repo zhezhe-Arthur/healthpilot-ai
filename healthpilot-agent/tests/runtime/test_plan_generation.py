@@ -1,4 +1,5 @@
 """自然语言发起计划生成，保留真实意图、请求校验、审查中间件及 DTO 转换。"""
+from dataclasses import replace
 from datetime import date, datetime, timezone
 import json
 from unittest.mock import Mock
@@ -18,6 +19,7 @@ from app.schemas.health_goal import HealthGoalResponse
 from app.schemas.health_profile import HealthProfileResponse
 from app.schemas.intent import IntentType
 from app.schemas.route import RouteTarget
+from app.schemas.user_location import UserLocationResponse
 from app.services.plan_request_builder import (
     PlanPreparationError, build_plan_request, resolve_week_start,
 )
@@ -80,6 +82,28 @@ def test_generate_from_chat_uses_trusted_data_and_reviews_full_json(text, contex
     assert data["weeklyFeedback"] is data["previousPlan"] is data["targetPlan"] is None
     assert guard.call_count == 3
     assert guard.call_args_list[0].args == (safety.check_input, text)
+    assert guard.call_args_list[1].args == (safety.check_input, raw)
+    assert guard.call_args_list[2].args[:2] == (safety.check_output, raw)
+
+
+def test_trusted_environment_context_reaches_plan_and_full_input_review(context, guard, agent):
+    service = Mock()
+    context = replace(context, environment_service=service)
+    context.java_client.get_user_location.return_value = UserLocationResponse.model_validate(
+        {"configured": False, "available": False, "location": None}
+    )
+
+    result = runtime.run_request("规划健康计划", business_context=context, weekly_plan_agent=agent)
+
+    assert result.status == "READY"
+    context.java_client.get_user_location.assert_called_once_with(context.auth_context)
+    service.collect.assert_not_called()
+    agent.invoke.assert_called_once()
+    raw = agent.invoke.call_args.args[0]["messages"][0]["content"]
+    environment = json.loads(raw)["environmentContext"]
+    assert environment["status"] == "location_required"
+    assert environment["weekStartDate"] == result.data["weekStartDate"]
+    assert "data" not in environment
     assert guard.call_args_list[1].args == (safety.check_input, raw)
     assert guard.call_args_list[2].args[:2] == (safety.check_output, raw)
 

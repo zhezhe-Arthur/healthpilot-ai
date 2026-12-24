@@ -2,7 +2,7 @@
 from unittest.mock import Mock
 
 import pytest
-from tests.shared.api_fixtures import public_key_lifecycle
+from tests.shared.api_fixtures import lifespan_resources, public_key_lifecycle
 
 
 @pytest.fixture
@@ -46,7 +46,7 @@ def redis_case(monkeypatch):
 
 
 @pytest.fixture
-def redis_lifecycle(monkeypatch, public_key_lifecycle):
+def redis_lifecycle(monkeypatch, public_key_lifecycle, lifespan_resources):
     from app import main
     ping, close = Mock(return_value=True), Mock()
     monkeypatch.setattr(main, "ping_redis", ping)

@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from app.api import chat
 from app.config import settings
 from app.infrastructure.concurrency import ModelConcurrencyError, ModelConcurrencyLimiter
-from tests.shared.api_fixtures import authenticated_test_app as create_app, owned_thread_stub, public_key_lifecycle
+from tests.shared.api_fixtures import authenticated_test_app as create_app, owned_thread_stub, lifespan_resources, public_key_lifecycle
 from app.runtime import RuntimeResult
 
 
@@ -126,6 +126,8 @@ def test_client_timeout_does_not_stop_running_thread_or_release_model_slot(monke
     {"message": "正常", "thread_id": 123}, {"message": "正常", "thread_id": "x" * 129},
     {"message": "正常", "plan_request": {}}, {"message": "正常", "history": []},
     {"message": "正常", "model": "arbitrary"},
+    {"message": "正常", "environmentContext": {"status": "available"}},
+    {"message": "正常", "environment_context": {"status": "available"}},
 ])
 def test_chat_rejects_untrusted_contract_fields_before_runtime(monkeypatch, payload):
     execute = Mock()

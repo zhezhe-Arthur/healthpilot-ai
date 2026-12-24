@@ -29,7 +29,7 @@ def test_cancelled_lifespan_still_closes_redis(redis_mocks):
 
 
 @pytest.mark.redis
-def test_real_lifespan_closes_pool_and_can_restart(redis_case, monkeypatch):
+def test_real_lifespan_closes_pool_and_can_restart(redis_case, monkeypatch, lifespan_resources):
     from app.infrastructure import redis_client as module
     monkeypatch.setattr(module, "redis_client", redis_case.client)
     monkeypatch.setattr(module, "redis_pool", redis_case.pool)
@@ -63,19 +63,33 @@ def app():
 # 1. 启动时检查 Redis
 # ==========================================
 
-def test_restart_has_fresh_client_and_no_shared_identity(redis_mocks):
+def test_restart_has_fresh_client_and_no_shared_identity(redis_mocks, lifespan_resources):
     application = main.create_app()
-    previous = None
+    previous = previous_agent = None
     for _ in range(2):
         with TestClient(application) as http:
             current = application.state.java_business_client
             assert current is not previous and not current._client.is_closed
-            assert set(application.state._state) == {"java_business_client"}
+            state = application.state
+            assert set(state._state) == {
+                "java_business_client", "checkpointer", "health_agent",
+                "safe_checkpoint_registry", "thread_ownership_repository", "environment_service",
+            }
+            assert state.health_agent is not previous_agent
+            assert state.health_agent.checkpointer is state.checkpointer
+            lifespan_resources.agent_factory.assert_called_with(state.checkpointer)
+            lifespan_resources.safe_factory.assert_called_with(engine=lifespan_resources.engine)
+            lifespan_resources.owner_factory.assert_called_with(engine=lifespan_resources.engine)
+            assert state.thread_ownership_repository is lifespan_resources.owner_factory.return_value
+            assert state.environment_service is lifespan_resources.environment
+            previous_agent = state.health_agent
             assert "authorization" not in current._client.headers
             assert "x-user-delegation" not in current._client.headers
             assert http.get("/health").status_code == 200
         assert current._client.is_closed and application.state.java_business_client is None
+        assert all(value is None for value in application.state._state.values())
         previous = current
+    assert lifespan_resources.events == ["environment", "checkpointer"] * 2
 
 
 @pytest.mark.anyio
@@ -393,5 +407,5 @@ def test_thread_pool_restored(monkeypatch):
 
     asyncio.run(verify())
 
-from tests.shared.api_fixtures import public_key_lifecycle
+from tests.shared.api_fixtures import lifespan_resources, public_key_lifecycle
 pytestmark = pytest.mark.usefixtures("public_key_lifecycle")

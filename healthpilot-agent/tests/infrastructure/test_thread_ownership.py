@@ -1,13 +1,11 @@
-
 from unittest.mock import Mock
-from uuid import uuid4
+from uuid import UUID, uuid1, uuid4
 
 import pytest
 
-from redis.exceptions import ConnectionError
-
-from app.infrastructure import (
-    thread_ownership as ownership,
+from app.infrastructure import thread_ownership as ownership
+from app.infrastructure.thread_ownership_repository import (
+    ThreadOwnershipStorageError,
 )
 
 
@@ -17,219 +15,132 @@ from app.infrastructure import (
 
 @pytest.fixture
 def thread_id():
-
+    """服务端签发的标准 UUID4。"""
     return str(uuid4())
 
 
 @pytest.fixture
-def redis_mock(monkeypatch):
-
-    client = Mock()
-
-    client.set.return_value = True
-
-    client.get.return_value = ownership._owner_record(10086)
-
-    monkeypatch.setattr(
-        ownership,
-        "get_redis_client",
-        lambda: client,
-    )
-
-    return client
+def repository():
+    """模拟 MySQL 会话归属仓库，默认创建成功且归属成立。"""
+    repo = Mock()
+    repo.create.return_value = True
+    repo.is_owner.return_value = True
+    return repo
 
 
 # ==========================================
 # 1. 创建新会话
 # ==========================================
 
-def test_create_owned_thread(redis_mock):
+def test_create_owned_thread_returns_uuid4(repository):
+    thread_id = ownership.create_owned_thread(10086, repository)
 
-    thread_id = ownership.create_owned_thread(
-        10086
-    )
+    assert UUID(thread_id).version == 4
 
-    assert thread_id
-
-    redis_mock.set.assert_called_once_with(
-        ownership.build_thread_owner_key(
-            thread_id
-        ),
-        ownership._owner_record(10086),
-        nx=True,
-    )
+    repository.create.assert_called_once()
+    args = repository.create.call_args
+    assert args.kwargs["user_id"] == 10086
+    assert args.kwargs["thread_id"] == thread_id
 
 
 # ==========================================
-# 2. 用户可以访问自己的会话
+# 2. 合法用户访问自己的持久化会话
 # ==========================================
 
-def test_access_own_thread(
-    redis_mock,
-    thread_id,
-):
+def test_access_own_thread(repository, thread_id):
+    ownership.require_thread_owner(10086, thread_id, repository)
 
-    ownership.require_thread_owner(
-        10086,
-        thread_id,
-    )
-
-    redis_mock.get.assert_called_once_with(
-        ownership.build_thread_owner_key(
-            thread_id
-        )
+    repository.is_owner.assert_called_once_with(
+        thread_id=thread_id,
+        user_id=10086,
     )
 
 
 # ==========================================
-# 3. 禁止访问其他用户会话
+# 3. 禁止跨用户访问、认领或覆盖已有会话
 # ==========================================
 
-def test_access_other_user_thread(
-    redis_mock,
-    thread_id,
-):
+def test_access_other_user_thread(repository, thread_id):
+    repository.is_owner.return_value = False
 
-    redis_mock.get.return_value = "10087"
+    with pytest.raises(ownership.ThreadAccessDeniedError):
+        ownership.require_thread_owner(10086, thread_id, repository)
 
-    with pytest.raises(
-        ownership.ThreadAccessDeniedError
-    ):
-
-        ownership.require_thread_owner(
-            10086,
-            thread_id,
-        )
+    repository.create.assert_not_called()
 
 
 # ==========================================
-# 4. 禁止访问不存在的会话
+# 4. 未知会话不得访问，也不得自动认领
 # ==========================================
 
-def test_unknown_thread_denied(
-    redis_mock,
-    thread_id,
-):
+def test_unknown_thread_denied(repository, thread_id):
+    repository.is_owner.return_value = False
 
-    redis_mock.get.return_value = None
+    with pytest.raises(ownership.ThreadAccessDeniedError):
+        ownership.require_thread_owner(10086, thread_id, repository)
 
-    with pytest.raises(
-        ownership.ThreadAccessDeniedError
-    ):
-
-        ownership.require_thread_owner(
-            10086,
-            thread_id,
-        )
-
-    # 不允许自动认领会话
-    redis_mock.set.assert_not_called()
+    repository.create.assert_not_called()
 
 
 # ==========================================
-# 5. Redis查询失败时禁止访问
+# 5. 会话归属查询失败时必须 fail closed
 # ==========================================
 
-def test_owner_lookup_unavailable(
-    redis_mock,
-    thread_id,
-):
+def test_owner_lookup_unavailable(repository, thread_id):
+    repository.is_owner.side_effect = ThreadOwnershipStorageError("db down")
 
-    redis_mock.get.side_effect = (
-        ConnectionError("Redis unavailable")
-    )
-
-    with pytest.raises(
-        ownership.ThreadOwnershipUnavailableError
-    ):
-
-        ownership.require_thread_owner(
-            10086,
-            thread_id,
-        )
+    with pytest.raises(ownership.ThreadOwnershipUnavailableError):
+        ownership.require_thread_owner(10086, thread_id, repository)
 
 
 # ==========================================
-# 6. Redis写入失败时禁止创建会话
+# 6. 会话归属写入失败时禁止创建会话
 # ==========================================
 
-def test_create_thread_unavailable(
-    redis_mock,
-):
+def test_create_thread_unavailable(repository):
+    repository.create.side_effect = ThreadOwnershipStorageError("db down")
 
-    redis_mock.set.side_effect = (
-        ConnectionError("Redis unavailable")
-    )
-
-    with pytest.raises(
-        ownership.ThreadOwnershipUnavailableError
-    ):
-
-        ownership.create_owned_thread(
-            10086
-        )
+    with pytest.raises(ownership.ThreadOwnershipUnavailableError):
+        ownership.create_owned_thread(10086, repository)
 
 
 # ==========================================
-# 7. UUID冲突时重新生成
+# 7. 会话 ID 冲突时重新生成
 # ==========================================
 
-def test_thread_id_collision(
-    redis_mock,
-    monkeypatch,
-):
-
+def test_thread_id_collision(repository, monkeypatch):
     first = str(uuid4())
-
     second = str(uuid4())
-
-    generator = Mock(
-        side_effect=[first, second]
-    )
 
     monkeypatch.setattr(
         ownership,
         "create_thread_id",
-        generator,
+        Mock(side_effect=[first, second]),
     )
 
-    redis_mock.set.side_effect = [
-        None,
-        True,
-    ]
+    repository.create.side_effect = [False, True]
 
-    result = ownership.create_owned_thread(
-        10086
-    )
+    result = ownership.create_owned_thread(10086, repository)
 
     assert result == second
-
-    assert redis_mock.set.call_count == 2
-
-
-# ==========================================
-# 8. 连续UUID冲突时终止
-# ==========================================
-
-def test_thread_collision_exhausted(
-    redis_mock,
-):
-
-    redis_mock.set.return_value = None
-
-    with pytest.raises(
-        ownership.ThreadOwnershipUnavailableError
-    ):
-
-        ownership.create_owned_thread(
-            10086
-        )
-
-    assert redis_mock.set.call_count == 3
+    assert repository.create.call_count == 2
 
 
 # ==========================================
-# 9. 非法thread_id
+# 8. 连续会话 ID 冲突时终止
+# ==========================================
+
+def test_thread_collision_exhausted(repository):
+    repository.create.return_value = False
+
+    with pytest.raises(ownership.ThreadOwnershipUnavailableError):
+        ownership.create_owned_thread(10086, repository)
+
+    assert repository.create.call_count == 3
+
+
+# ==========================================
+# 9. 非法会话 ID
 # ==========================================
 
 @pytest.mark.parametrize(
@@ -239,27 +150,20 @@ def test_thread_collision_exhausted(
         "abc",
         "thread-10086",
         "a:b:c",
+        str(uuid1()),           # 可解析但不是 UUID4
+        str(uuid4()).upper(),   # 大小写不一致
+        None,                   # 非字符串
     ],
 )
-def test_invalid_thread_id(
-    redis_mock,
-    invalid_id,
-):
+def test_invalid_thread_id(repository, invalid_id):
+    with pytest.raises(ownership.ThreadAccessDeniedError):
+        ownership.require_thread_owner(10086, invalid_id, repository)
 
-    with pytest.raises(
-        ownership.ThreadAccessDeniedError
-    ):
-
-        ownership.require_thread_owner(
-            10086,
-            invalid_id,
-        )
-
-    redis_mock.get.assert_not_called()
+    repository.is_owner.assert_not_called()
 
 
 # ==========================================
-# 10. 非法用户ID
+# 10. 非法用户 ID
 # ==========================================
 
 @pytest.mark.parametrize(
@@ -270,86 +174,78 @@ def test_invalid_thread_id(
         -1,
         True,
         "10086",
+        1.5,
+        9223372036854775808,
     ],
 )
-def test_invalid_user_id(
-    redis_mock,
-    user_id,
-):
-
+def test_invalid_user_id(repository, user_id):
     with pytest.raises(ValueError):
+        ownership.create_owned_thread(user_id, repository)
 
-        ownership.create_owned_thread(
-            user_id
-        )
-
-    redis_mock.set.assert_not_called()
+    repository.create.assert_not_called()
 
 
 # ==========================================
-# 11. 自动创建新会话
+# 11. 统一入口自动创建新会话
 # ==========================================
 
-def test_resolve_new_thread(redis_mock):
+def test_resolve_new_thread(repository):
+    thread_id = ownership.resolve_owned_thread(10086, None, repository)
 
-    thread_id = ownership.resolve_owned_thread(
-        10086,
-        None,
-    )
-
-    assert thread_id
-
-    redis_mock.set.assert_called_once()
+    assert UUID(thread_id).version == 4
+    repository.create.assert_called_once()
 
 
 # ==========================================
-# 12. 恢复已有会话
+# 12. 统一入口恢复已有会话
 # ==========================================
 
-def test_resolve_existing_thread(
-    redis_mock,
-    thread_id,
-):
-
-    result = ownership.resolve_owned_thread(
-        10086,
-        thread_id,
-    )
+def test_resolve_existing_thread(repository, thread_id):
+    result = ownership.resolve_owned_thread(10086, thread_id, repository)
 
     assert result == thread_id
-
-    redis_mock.get.assert_called_once()
-
-    redis_mock.set.assert_not_called()
+    repository.is_owner.assert_called_once()
+    repository.create.assert_not_called()
 
 
 # ==========================================
-# 13. Redis返回异常结果
+# 13. 归属仓库未初始化时禁止创建或恢复
 # ==========================================
 
-def test_invalid_redis_response(redis_mock):
-
-    redis_mock.set.return_value = "OK"
-
-    with pytest.raises(
-        ownership.ThreadOwnershipUnavailableError
-    ):
-
-        ownership.create_owned_thread(
-            10086
-        )
+def test_resolve_without_repository():
+    with pytest.raises(ownership.ThreadOwnershipUnavailableError):
+        ownership.resolve_owned_thread(10086, None, None)
 
 
-def test_restart_rejects_old_owner_without_claiming_or_rewriting(redis_mock, thread_id, monkeypatch):
-    ownership.require_thread_owner(10086, thread_id)
-    monkeypatch.setattr(ownership, "_STATE_EPOCH", uuid4().hex)
+# ==========================================
+# 14. 服务重启后合法持久化会话继续可用
+# ==========================================
+
+def test_persisted_session_available_after_restart(thread_id):
+    """MySQL 持久化不绑定进程 epoch，重启后合法会话仍可访问。"""
+    first = Mock()
+    first.is_owner.return_value = True
+
+    ownership.require_thread_owner(10086, thread_id, first)
+
+    # 模拟服务重启后的新仓库实例，仍读取同一份持久化归属记录
+    restarted = Mock()
+    restarted.is_owner.return_value = True
+
+    ownership.require_thread_owner(10086, thread_id, restarted)
+
+    first.create.assert_not_called()
+    restarted.create.assert_not_called()
+
+
+# ==========================================
+# 15. 已停用会话不得因持久化而绕过访问控制
+# ==========================================
+
+def test_deactivated_session_denied(repository, thread_id):
+    repository.is_owner.return_value = False
+
     with pytest.raises(ownership.ThreadAccessDeniedError):
-        ownership.require_thread_owner(10086, thread_id)
-    redis_mock.set.assert_not_called()
+        ownership.require_thread_owner(10086, thread_id, repository)
 
-
-def test_legacy_owner_record_is_not_accepted_as_an_active_session(redis_mock, thread_id):
-    redis_mock.get.return_value = "10086"
-    with pytest.raises(ownership.ThreadAccessDeniedError):
-        ownership.require_thread_owner(10086, thread_id)
-    redis_mock.set.assert_not_called()
+    repository.create.assert_not_called()

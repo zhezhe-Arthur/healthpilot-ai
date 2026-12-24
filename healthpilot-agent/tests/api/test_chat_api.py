@@ -5,7 +5,7 @@ import pytest
 
 from fastapi.testclient import TestClient
 
-from tests.shared.api_fixtures import authenticated_test_app as create_app, owned_thread_stub, public_key_lifecycle
+from tests.shared.api_fixtures import authenticated_test_app as create_app, owned_thread_stub, lifespan_resources, public_key_lifecycle
 
 from app.api import chat as chat_api
 
@@ -99,9 +99,12 @@ def test_chat_success(client, monkeypatch):
     mock_runtime.assert_called_once_with(
         "Redis是什么？",
         thread_id="11111111-1111-4111-8111-111111111111",
+        health_agent=client.app.state.health_agent,
+        registry=client.app.state.safe_checkpoint_registry,
         business_context=BusinessRequestContext(
             AuthenticatedContext("test-java", 10086, "test-jti", 0, 30),
             client.app.state.java_business_client,
+            environment_service=client.app.state.environment_service,
         ),
     )
 
@@ -145,9 +148,12 @@ def test_existing_thread(client, monkeypatch):
     mock_runtime.assert_called_once_with(
         "继续之前的咨询",
         thread_id="11111111-1111-4111-8111-111111111111",
+        health_agent=client.app.state.health_agent,
+        registry=client.app.state.safe_checkpoint_registry,
         business_context=BusinessRequestContext(
             AuthenticatedContext("test-java", 10086, "test-jti", 0, 30),
             client.app.state.java_business_client,
+            environment_service=client.app.state.environment_service,
         ),
     )
 

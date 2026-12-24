@@ -1207,7 +1207,8 @@ def test_all_production_deepseek_consumers_share_capacity(monkeypatch, path):
     limiter = ModelConcurrencyLimiter("deepseek", 1, 0.02)
     monkeypatch.setattr(chat_model, "deepseek_limiter", limiter)
     monkeypatch.setattr(safety, "guarded_call", lambda *args: passed())
-    monkeypatch.setattr(health_agent.health_agent, "checkpointer", InMemorySaver())
+    slot = Mock(wraps=limiter.slot)
+    monkeypatch.setattr(limiter, "slot", slot)
     generate = Mock(side_effect=AssertionError("已满时不得访问模型"))
     monkeypatch.setattr(ChatOpenAI, "_generate", generate)
     registry = SafeCheckpointRegistry()
@@ -1216,7 +1217,8 @@ def test_all_production_deepseek_consumers_share_capacity(monkeypatch, path):
     assert runtime.general_model.bound is health_agent.model
     with limiter.slot():
         if path == "health":
-            result = runtime.run_health_chat("虚构睡眠咨询", thread_id="busy", registry=registry)
+            agent = health_agent.create_health_agent(InMemorySaver())
+            result = runtime.run_health_chat("虚构睡眠咨询", agent=agent, thread_id="busy", registry=registry)
             assert result.status == "REVIEW" and result.data is None
             assert not registry.exists("busy")
         elif path == "weekly":
@@ -1229,4 +1231,5 @@ def test_all_production_deepseek_consumers_share_capacity(monkeypatch, path):
             result = runtime.run_out_of_scope("虚构问题", model=runtime.general_model)
             assert result.status == "READY"
             assert result.data == "我是专注于健康管理的AI助手，暂时无法回答这个问题。"
+    assert slot.call_count == 2  # 测试占用一次，被测调用实际争用一次。
     generate.assert_not_called()

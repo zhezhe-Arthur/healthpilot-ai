@@ -3,7 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 from app.infrastructure import rate_limiter as rl
 from tests.shared.redis_fixtures import redis_case, redis_lifecycle
-from tests.shared.api_fixtures import authenticated_test_app, owned_thread_stub, public_key_lifecycle, TEST_THREAD
+from tests.shared.api_fixtures import authenticated_test_app, owned_thread_stub, lifespan_resources, public_key_lifecycle, TEST_THREAD
 pytestmark = pytest.mark.usefixtures("owned_thread_stub")
 
 
@@ -260,6 +260,8 @@ def test_api_rate_limit_allowed(
         runtime_mock.assert_called_once_with(
             "你好",
             thread_id=TEST_THREAD,
+            health_agent=app.state.health_agent,
+            registry=app.state.safe_checkpoint_registry,
             business_context=None,
         )
 

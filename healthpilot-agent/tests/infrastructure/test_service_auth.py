@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import (
 
 from fastapi.testclient import TestClient
 
-from app.main import app
+from tests.shared.api_fixtures import chat_test_app
 
 from app.api import (
     dependencies as deps,
@@ -839,25 +839,11 @@ def chat_security_mocks(monkeypatch):
     # 3. 模拟会话归属校验
     # ======================================
 
-    thread_mock = Mock(
-        side_effect=lambda user_id, thread_id: (
-            thread_id
-            if thread_id is not None
-            else str(uuid4())
-        )
-    )
-
-    monkeypatch.setattr(
-        chat_module,
-        "resolve_owned_thread",
-        thread_mock,
-    )
-
     # ======================================
     # 4. 模拟Runtime
     # ======================================
 
-    def fake_runtime(message, *, thread_id, business_context):
+    def fake_runtime(message, *, thread_id, health_agent, registry, business_context):
 
         return RuntimeResult(
             status="READY",
@@ -894,7 +880,7 @@ def chat_client():
 
     # 此处不启动Lifespan，
     # 独立测试HTTP接口安全依赖。
-    client = TestClient(app)
+    client = TestClient(chat_test_app())
 
     yield client
 

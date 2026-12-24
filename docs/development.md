@@ -791,3 +791,23 @@ Python 侧新增 `app/schemas/user_location.py`：`UserLocationData` 对应跨�
 - 真实业务联调：未运行。未启动 Java、MySQL、Redis，未调用真实模型、QWeather 或 Tavily，未验证 Python→Java 真实内部接口与七天计划真实生成链路。
 
 未暂存、提交或推送。
+
+### 17.10.2 Agent 工厂化测试修复（任务 A）
+
+旧测试仍导入已移除的模块级 Health Agent，或修改该实例的 Checkpointer；当前 Runtime 要求调用方传入 Agent。专项用例使用 `create_health_agent(InMemorySaver())`，保留真实 Agent 图、安全中间件与并发限制器，只替换模型生成和安全服务结果。并发用例额外核对四条调用链实际争用共享限制器，避免 Runtime 在进入模型前返回 REVIEW 造成假阳性。live 咨询用独立内存 Checkpointer 和安全注册表，Skills 手工脚本显式创建会话配置。
+
+专项 78 项通过、2 项 live 排除。两个 live 用例另作收集检查，Skills 脚本仅验证可导入；真实模型及数据库、全量回归和任务 B 未执行。
+
+### 17.10.4～17.10.6 回归集中修复（任务 C、D、E）
+
+| 阶段 | 根因与改动 | 验收 |
+| --- | --- | --- |
+| C（Lifespan 与 API） | 旧 Fixture 未注入应用启动资源，旧 API 替身遗漏 Agent、注册表与归属 Repository。启动测试用独立 InMemorySaver、Repository 与环境资源替身，保留真实工厂、线程池和释放顺序。认证测试保留原 JWT 验证及限流路由，API 集成改用当前持久化归属接口，验证拒绝跨用户和未知会话、依赖失败停止执行。 | 136 通过、22 个 Redis 集成项因缺少 TEST_REDIS_URL 跳过。 |
+| D（Runtime Context） | Mock Checkpoint 调用边界未接收 context，导致业务代码在进入 Agent 前抛出 TypeError。按真实调用链传递 context，有值时才交给 Agent，保留原有记忆与安全响应断言。另补齐会话路由测试的 environment_context=None 调用断言。 | Runtime 专项由 140 通过、18 失败变为 154 通过、4 项恢复失败、2 项 live 排除；最终全量发现的会话调用断言经补齐后，该文件 12 项全通过。 |
+| E（计划环境契约） | 旧断言将 Agent 输入与裸 WeeklyPlanRequest 比较，未计入 Runtime 推导的 environmentContext。保持完整 JSON 等值断言，显式核对日期、降级和整份输入审查，API 拒绝客户端注入环境字段。环境专项同时验证三种生成模式有数据及服务故障时的表现。 | 191 通过、1 项 live 排除。最终环境专项 84 通过、2 项 live 排除。 |
+
+基线由用户提供，选中 1254 项，1179 通过、38 失败、37 跳过。集中回归实际选中 1261 项，1218 通过、6 失败、37 跳过、0 错误、另有 25 项 live 取消选择，耗时约 20 秒。全量发现会话路由遗漏环境参数断言，已定向复验通过，未再执行第二次全量。新增 7 个参数化或独立场景。
+
+待任务 F 的 5 项保持原测试及断言：`test_safe_session.py::test_retry_without_safe_checkpoint`；`test_context_runtime.py::test_rejected_output_restores_only_safe_history_or_clean_state[False]`、`test_exception_releases_session_lock_for_next_thread[commit]`、`test_failed_answer_preserves_clarification_and_retry_ignores_dirty_state[output]` 和 `[commit]`。共同现象是输出拒绝或提交异常留下物理 Checkpoint、尚无可信指针，现行策略在重试前拒绝继续执行。观察到的影响是同会话无法续跑，未观察到未审查状态进入后续对话。锁释放用例在后续请求的恢复环节失败，不能从该失败推断锁未释放。归属验证与 Checkpoint 恢复分属不同边界。
+
+本轮只修改测试与维护手册。未运行真实模型、MySQL、Redis 集成及任务 F、G，未提交或推送。

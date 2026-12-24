@@ -2,7 +2,9 @@
 import os
 
 import pytest
+from langgraph.checkpoint.memory import InMemorySaver
 
+from app.memory.safe_checkpoint import SafeCheckpointRegistry
 from app.runtime import run_health_chat, run_weekly_plan
 from tests.shared.plan_fixtures import plan_request
 from tests.shared.plan_fixtures import plan_data
@@ -50,12 +52,13 @@ class RecordingAgent:
 
 
 def test_live_chat_runtime():
-    from app.agent.health_agent import health_agent
-    agent = RecordingAgent(health_agent)
+    from app.agent.health_agent import create_health_agent
+    agent = RecordingAgent(create_health_agent(InMemorySaver()))
     result = run_health_chat(
         "这是虚构资料的集成测试，无需记录个人信息。请先读取 /skills/weekly-planning/SKILL.md，"
         "简短解释 HealthPilot 是否要求每日手动打卡，以及计划如何确认。",
         agent=agent,
+        registry=SafeCheckpointRegistry(),
     )
     assert result.status == "READY", result.messages
     assert result.data

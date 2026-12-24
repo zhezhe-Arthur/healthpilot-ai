@@ -1191,7 +1191,8 @@ def plan_context(service, location=None, resolver=None):
     )
 
 
-def test_runtime_fetches_location_and_injects_environment_context():
+@pytest.mark.parametrize("mode", ["MANUAL", "AUTO_WITH_FEEDBACK", "AUTO_NO_FEEDBACK"])
+def test_runtime_fetches_location_and_injects_environment_context(mode):
 
     location = location_info()
 
@@ -1207,7 +1208,7 @@ def test_runtime_fetches_location_and_injects_environment_context():
 
     week_start = today - timedelta(days=today.weekday())
 
-    request = plan_request(weekStartDate=week_start.isoformat())
+    request = plan_request_for_environment(week_start, mode)
 
     agent = FakePlanAgent(week_start)
 
@@ -1225,6 +1226,7 @@ def test_runtime_fetches_location_and_injects_environment_context():
     # Runtime 自动获取所在地，且每次请求只查询一次
     assert loader.call_count == 1
 
+    assert agent.payloads[0]["mode"] == mode
     environment = agent.payloads[0]["environmentContext"]
 
     assert environment["status"] == "available"
@@ -1241,6 +1243,18 @@ def test_runtime_fetches_location_and_injects_environment_context():
     assert "test-geo-cn-gd-sz" not in dumped
 
     assert location.location_id not in dumped
+
+
+def plan_request_for_environment(week_start, mode):
+    return plan_request(
+        mode=mode,
+        weekStartDate=week_start.isoformat(),
+        previous_plan=(
+            plan_data((week_start - timedelta(days=7)).isoformat())
+            if mode != "MANUAL" else None
+        ),
+        weeklyFeedback={"experience": "较轻松"} if mode == "AUTO_WITH_FEEDBACK" else None,
+    )
 
 
 def test_coverage_status_complete_when_all_days_covered():
@@ -1479,7 +1493,8 @@ def test_plan_without_location_still_generates_plan():
     assert service.calls == []
 
 
-def test_plan_survives_environment_service_failure():
+@pytest.mark.parametrize("mode", ["MANUAL", "AUTO_WITH_FEEDBACK", "AUTO_NO_FEEDBACK"])
+def test_plan_survives_environment_service_failure(mode):
 
     location = location_info()
 
@@ -1492,13 +1507,14 @@ def test_plan_survives_environment_service_failure():
     agent = FakePlanAgent(week_start)
 
     result = run_weekly_plan(
-        plan_request(weekStartDate=week_start.isoformat()),
+        plan_request_for_environment(week_start, mode),
         agent=agent,
         environment_context=plan_context(service, location=location),
     )
 
     assert result.status == "READY"
 
+    assert agent.payloads[0]["mode"] == mode
     assert agent.payloads[0]["environmentContext"]["status"] == "unavailable"
 
     assert (

@@ -12,8 +12,11 @@ def mock_checkpoint(monkeypatch):
     prepare = Mock(side_effect=lambda agent, thread_id, **kwargs: build_thread_config(thread_id))
     commit = Mock()
     # Mock Agent 没有执行图事件；仅在显式启用的单元测试中隔离该状态边界。
-    def invoke(agent, state, *, config):
-        return agent.invoke(state, config=config), {"config": config}
+    def invoke(agent, state, *, config, context=None):
+        kwargs = {"config": config}
+        if context is not None:
+            kwargs["context"] = context
+        return agent.invoke(state, **kwargs), {"config": config}
 
     monkeypatch.setattr(runtime, "prepare_safe_execution", prepare)
     monkeypatch.setattr(runtime, "invoke_checkpointed_agent", invoke)
