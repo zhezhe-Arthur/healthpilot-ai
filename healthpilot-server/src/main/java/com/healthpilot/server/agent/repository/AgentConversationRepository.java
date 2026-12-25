@@ -70,4 +70,22 @@ public interface AgentConversationRepository
             @Param("userId") Long userId,
             @Param("status") ConversationStatus status
     );
+
+    // 根据会话ID、用户及状态加锁查询
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+        SELECT c
+        FROM AgentConversation c
+        WHERE c.id = :conversationId
+          AND c.userId = :userId
+          AND c.status = :status
+        """)
+    Optional<AgentConversation> findOwnedConversationForUpdate(
+
+            @Param("conversationId") Long conversationId,
+
+            @Param("userId") Long userId,
+
+            @Param("status") ConversationStatus status
+    );
 }

@@ -1,55 +1,112 @@
 package com.healthpilot.server.agent.dto;
 
 import tools.jackson.databind.JsonNode;
+
 import com.healthpilot.server.agent.entity.AgentMessage;
 import com.healthpilot.server.agent.enums.MessageRole;
 
+import com.healthpilot.server.decision.dto.DecisionResponse;
+
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
- * Agent 历史聊天消息响应
+ * Agent 历史聊天消息响应。
  */
 public record MessageResponse(
 
-        // 消息 ID，使用字符串避免 JavaScript 精度丢失
         String id,
 
-        // 消息角色
         MessageRole role,
 
-        // 用户可见消息正文
         String content,
 
-        // Agent 意图
         String intent,
 
-        // Agent 响应状态
         String responseStatus,
 
-        // 允许展示的结构化响应
         JsonNode responsePayload,
 
-        // 消息创建时间
-        LocalDateTime createdAt
+        LocalDateTime createdAt,
+
+        List<DecisionResponse> decisions
 
 ) {
 
-    // 将消息实体转换为响应对象
+    public MessageResponse {
+
+        decisions = List.copyOf(decisions);
+    }
+
+
+    /**
+     * 兼容原有七参数构造函数。
+     */
+    public MessageResponse(
+            String id,
+            MessageRole role,
+            String content,
+            String intent,
+            String responseStatus,
+            JsonNode responsePayload,
+            LocalDateTime createdAt
+    ) {
+
+        this(
+                id,
+                role,
+                content,
+                intent,
+                responseStatus,
+                responsePayload,
+                createdAt,
+                List.of()
+        );
+    }
+
+
+    /**
+     * 兼容原有消息转换方式。
+     */
     public static MessageResponse from(
             AgentMessage message
     ) {
 
-        // 默认不返回结构化响应
+        return from(
+                message,
+                List.of()
+        );
+    }
+
+
+    /**
+     * 转换历史消息及其关联的人工决策。
+     */
+    public static MessageResponse from(
+            AgentMessage message,
+            List<DecisionResponse> decisions
+    ) {
+
         JsonNode payload = null;
 
-        // 只有助手消息且状态为 READY 时才允许返回
+        List<DecisionResponse> visibleDecisions =
+                List.of();
+
+
+        // 只有 READY 状态的助手消息，
+        // 才能展示业务数据与候选决策。
         if (
                 message.getRole() == MessageRole.ASSISTANT
-                        && "READY".equals(message.getResponseStatus())
+                        && "READY".equals(
+                        message.getResponseStatus()
+                )
         ) {
 
             payload = message.getResponsePayload();
+
+            visibleDecisions = decisions;
         }
+
 
         return new MessageResponse(
 
@@ -65,7 +122,9 @@ public record MessageResponse(
 
                 payload,
 
-                message.getCreatedAt()
+                message.getCreatedAt(),
+
+                visibleDecisions
         );
     }
 }

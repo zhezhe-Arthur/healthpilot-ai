@@ -16,6 +16,9 @@ import tools.jackson.databind.JsonNode;
 
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import com.healthpilot.server.decision.dto.DecisionResponse;
+
+import java.util.Map;
 
 /**
  * AI Agent 业务服务层。
@@ -118,16 +121,14 @@ public class AgentService {
             ChatResponse response =
                     ChatResponse.from(agentResponse);
 
-            // 5. 持久化聊天记录
-            persistChatHistory(
+            // 5. 持久化聊天记录及候选决策
+            // 6. 返回完整聊天响应
+            return persistChatHistory(
                     userId,
                     threadId,
                     message,
                     response
             );
-
-            // 6. 返回聊天响应
-            return response;
 
         } finally {
 
@@ -139,14 +140,11 @@ public class AgentService {
     }
 
     /**
-     * 持久化一轮完整的聊天记录。
+     * 持久化聊天历史。
      *
-     * 一轮聊天包含：
-     * - 用户消息
-     * - Assistant 消息
-     * - 可保存的结构化响应数据
+     * 健康计划响应额外创建待确认决策。
      */
-    private void persistChatHistory(
+    private ChatResponse persistChatHistory(
             Long userId,
             String requestThreadId,
             String userMessage,
@@ -154,16 +152,22 @@ public class AgentService {
     ) {
 
         String assistantContent;
+
         JsonNode responsePayload;
+
 
         // 1. 提取允许持久化的响应内容
         try {
 
             assistantContent =
-                    historyMapper.buildAssistantContent(response);
+                    historyMapper.buildAssistantContent(
+                            response
+                    );
 
             responsePayload =
-                    historyMapper.buildResponsePayload(response);
+                    historyMapper.buildResponsePayload(
+                            response
+                    );
 
         } catch (RuntimeException exception) {
 
@@ -178,12 +182,36 @@ public class AgentService {
             );
         }
 
+
         // 2. 保存会话及消息
         try {
 
+            // 2.1 健康计划进入人工确认流程
+            if (isPlanDecisionResponse(response)) {
+
+                if (responsePayload == null
+                        || !responsePayload.isObject()) {
+
+                    throw new ResponseStatusException(
+                            HttpStatus.BAD_GATEWAY,
+                            "Agent 候选计划内容异常"
+                    );
+                }
+
+                return persistPlanDecision(
+                        userId,
+                        requestThreadId,
+                        userMessage,
+                        assistantContent,
+                        responsePayload,
+                        response
+                );
+            }
+
+
+            // 2.2 普通新会话
             if (requestThreadId == null) {
 
-                // 新会话：创建会话并保存首轮消息
                 messageService.saveFirstTurn(
                         userId,
                         response.threadId(),
@@ -197,7 +225,7 @@ public class AgentService {
 
             } else {
 
-                // 已有会话：追加一轮消息
+                // 2.3 普通已有会话
                 messageService.saveTurn(
                         userId,
                         requestThreadId,
@@ -209,9 +237,12 @@ public class AgentService {
                 );
             }
 
+
+            // 3. 普通对话直接返回结果
+            return response;
+
         } catch (ResponseStatusException exception) {
 
-            // 保留原有业务异常
             throw exception;
 
         } catch (RuntimeException exception) {
@@ -227,4 +258,162 @@ public class AgentService {
             );
         }
     }
+
+    /**
+     * 只有通过安全审查的健康计划响应，
+     * 才能够进入人工确认机制。
+     */
+    private boolean isPlanDecisionResponse(
+            ChatResponse response
+    ) {
+
+        return "READY".equals(response.status())
+                && (
+                "GENERATE_PLAN".equals(response.intent())
+                        || "ADJUST_PLAN".equals(response.intent())
+        );
+    }
+
+    /**
+     * 根据可信 Agent 响应创建候选决策。
+     */
+    private ChatResponse persistPlanDecision(
+            Long userId,
+            String requestThreadId,
+            String userMessage,
+            String assistantContent,
+            JsonNode responsePayload,
+            ChatResponse response
+    ) {
+
+        Long targetId = null;
+
+        Long targetVersion = null;
+
+
+        // 1. 处理调整计划的依据
+        if ("ADJUST_PLAN".equals(response.intent())) {
+
+            Map<String, Object> target =
+                    response.adjustmentTarget();
+
+
+            // 1.1 调整计划必须包含目标信息
+            if (target == null) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_GATEWAY,
+                        "Agent 未返回计划调整依据"
+                );
+            }
+
+
+            // 1.2 必须基于草稿进行调整
+            if (!"DRAFT".equals(target.get("status"))) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_GATEWAY,
+                        "Agent 返回了无效的计划状态"
+                );
+            }
+
+
+            // 1.3 提取目标计划 ID
+            targetId = parseTargetLong(
+                    target.get("planId")
+            );
+
+
+            // 1.4 提取生成方案时的目标版本
+            targetVersion = parseTargetLong(
+                    target.get("version")
+            );
+
+
+            if (targetId <= 0 || targetVersion < 0) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_GATEWAY,
+                        "Agent 返回了无效的计划目标参数"
+                );
+            }
+
+        } else {
+
+            // 创建计划不能包含已有计划的调整依据
+            if (response.adjustmentTarget() != null
+                    && !response.adjustmentTarget().isEmpty()) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_GATEWAY,
+                        "创建计划响应包含异常的调整依据"
+                );
+            }
+        }
+
+
+        // 2. 保存聊天与候选决策
+        DecisionResponse decision =
+                messageService.savePlanTurn(
+                        userId,
+                        requestThreadId,
+                        response.threadId(),
+                        userMessage,
+                        assistantContent,
+                        response.intent(),
+                        response.status(),
+                        responsePayload,
+                        targetId,
+                        targetVersion
+                );
+
+
+        // 3. 将候选决策绑定到聊天响应
+        return response.withDecision(decision);
+    }
+
+    /**
+     * 严格解析计划 ID 与版本。
+     */
+    private Long parseTargetLong(Object value) {
+
+        try {
+
+            if (value instanceof Long number) {
+
+                return number;
+            }
+
+            if (value instanceof Integer number) {
+
+                return number.longValue();
+            }
+
+            if (value instanceof String text) {
+
+                Long number = Long.valueOf(text);
+
+                if (!number.toString().equals(text)) {
+
+                    throw new NumberFormatException(
+                            "Invalid numeric format"
+                    );
+                }
+
+                return number;
+            }
+
+            throw new NumberFormatException(
+                    "Invalid numeric type"
+            );
+
+        } catch (NumberFormatException exception) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_GATEWAY,
+                    "Agent 返回的计划调整参数不合法"
+            );
+        }
+    }
+
 }

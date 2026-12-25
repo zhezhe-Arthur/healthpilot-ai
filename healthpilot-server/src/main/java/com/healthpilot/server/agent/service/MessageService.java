@@ -19,6 +19,15 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import com.healthpilot.server.decision.dto.CreatePlanDecisionCommand;
+import com.healthpilot.server.decision.dto.DecisionResponse;
+import com.healthpilot.server.decision.service.DecisionService;
+
+import java.util.Objects;
+
+import com.healthpilot.server.agent.enums.MessageRole;
+
+import java.util.Map;
 
 /**
  * Agent 聊天消息管理服务
@@ -37,14 +46,20 @@ public class MessageService {
 
     private final ConversationService conversationService;
 
+    private final DecisionService decisionService;
+
 
     public MessageService(
             AgentMessageRepository messageRepository,
-            ConversationService conversationService
+            ConversationService conversationService,
+            DecisionService decisionService
     ) {
 
         this.messageRepository = messageRepository;
+
         this.conversationService = conversationService;
+
+        this.decisionService = decisionService;
     }
 
 
@@ -114,8 +129,10 @@ public class MessageService {
 
 
     // 5. 执行一轮聊天记录的实际保存
-    // 必须在外部事务中调用
-    private void persistTurn(
+    /**
+     * 保存一轮完整聊天，并返回助手消息。
+     */
+    private AgentMessage persistTurn(
             AgentConversation conversation,
             String userContent,
             String assistantContent,
@@ -124,21 +141,23 @@ public class MessageService {
             JsonNode responsePayload
     ) {
 
-        // 5.1 创建用户消息
+        // 1. 创建用户消息
         AgentMessage userMessage =
                 AgentMessage.createUserMessage(
                         conversation.getId(),
                         userContent
                 );
 
-        // 5.2 过滤结构化响应
+
+        // 2. 过滤结构化响应
         JsonNode safePayload =
                 filterResponsePayload(
                         responseStatus,
                         responsePayload
                 );
 
-        // 5.3 创建助手消息
+
+        // 3. 创建助手消息
         AgentMessage assistantMessage =
                 AgentMessage.createAssistantMessage(
                         conversation.getId(),
@@ -148,16 +167,26 @@ public class MessageService {
                         safePayload
                 );
 
-        // 5.4 按照消息顺序保存
+
+        // 4. 保存用户消息
         messageRepository.save(userMessage);
 
-        AgentMessage savedAssistantMessage =
-                messageRepository.save(assistantMessage);
 
-        // 5.5 更新会话最后消息时间
+        // 5. 保存助手消息并取得主键
+        AgentMessage savedAssistantMessage =
+                messageRepository.saveAndFlush(
+                        assistantMessage
+                );
+
+
+        // 6. 更新会话最后消息时间
         conversation.updateLastMessageAt(
                 savedAssistantMessage.getCreatedAt()
         );
+
+
+        // 7. 返回助手消息
+        return savedAssistantMessage;
     }
 
 
@@ -219,11 +248,41 @@ public class MessageService {
             nextBeforeId = oldestMessage.getId().toString();
         }
 
-        // 6.6 转换为 DTO
+        // 6.6 提取允许关联决策的助手消息 ID
+        List<Long> messageIds =
+                entities.stream()
+                        .filter(message ->
+                                message.getRole()
+                                        == MessageRole.ASSISTANT
+                                        && READY_STATUS.equals(
+                                        message.getResponseStatus()
+                                )
+                        )
+                        .map(AgentMessage::getId)
+                        .toList();
+
+
+        // 6.7 批量查询消息关联的人工决策
+        Map<Long, List<DecisionResponse>> decisionMap =
+                decisionService.findDecisionsByMessageIds(
+                        userId,
+                        messageIds
+                );
+
+
+        // 6.8 转换消息与关联决策
         List<MessageResponse> messages =
                 new ArrayList<>(
                         entities.stream()
-                                .map(MessageResponse::from)
+                                .map(message ->
+                                        MessageResponse.from(
+                                                message,
+                                                decisionMap.getOrDefault(
+                                                        message.getId(),
+                                                        List.of()
+                                                )
+                                        )
+                                )
                                 .toList()
                 );
 
@@ -343,5 +402,123 @@ public class MessageService {
                     "无效的消息分页游标"
             );
         }
+    }
+
+    /**
+     * 保存健康计划对话及其候选决策。
+     *
+     * 聊天消息与决策必须在同一个事务中保存。
+     */
+    @Transactional
+    public DecisionResponse savePlanTurn(
+            Long userId,
+            String requestThreadId,
+            String responseThreadId,
+            String userContent,
+            String assistantContent,
+            String intent,
+            String responseStatus,
+            JsonNode responsePayload,
+            Long targetId,
+            Long targetVersion
+    ) {
+
+        // 1. 校验消息内容
+        validateMessageContent(
+                userContent,
+                assistantContent
+        );
+
+
+        // 2. 校验 AI 响应状态
+        if (!READY_STATUS.equals(responseStatus)) {
+
+            throw new IllegalArgumentException(
+                    "非 READY 响应不能创建计划决策"
+            );
+        }
+
+
+        // 3. 校验计划意图
+        if (!"GENERATE_PLAN".equals(intent)
+                && !"ADJUST_PLAN".equals(intent)) {
+
+            throw new IllegalArgumentException(
+                    "当前意图不支持计划决策"
+            );
+        }
+
+
+        // 4. 校验候选计划内容
+        if (responsePayload == null
+                || !responsePayload.isObject()) {
+
+            throw new IllegalArgumentException(
+                    "候选计划内容不合法"
+            );
+        }
+
+
+        AgentConversation conversation;
+
+
+        // 5. 创建新会话或获取已有会话
+        if (requestThreadId == null) {
+
+            conversation =
+                    conversationService.createConversation(
+                            userId,
+                            responseThreadId,
+                            "新会话"
+                    );
+
+        } else {
+
+            if (!Objects.equals(
+                    requestThreadId,
+                    responseThreadId
+            )) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_GATEWAY,
+                        "Agent 返回了非预期会话"
+                );
+            }
+
+            conversation =
+                    conversationService
+                            .requireActiveConversationForUpdate(
+                                    userId,
+                                    requestThreadId
+                            );
+        }
+
+
+        // 6. 持久化聊天消息
+        AgentMessage assistantMessage =
+                persistTurn(
+                        conversation,
+                        userContent,
+                        assistantContent,
+                        intent,
+                        responseStatus,
+                        responsePayload
+                );
+
+
+        // 7. 构造内部决策创建命令
+        CreatePlanDecisionCommand command =
+                new CreatePlanDecisionCommand(
+                        assistantMessage.getId(),
+                        targetId,
+                        targetVersion
+                );
+
+
+        // 8. 创建并持久化候选决策
+        return decisionService.createPlanDecision(
+                userId,
+                command
+        );
     }
 }

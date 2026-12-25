@@ -811,3 +811,11 @@ Python 侧新增 `app/schemas/user_location.py`：`UserLocationData` 对应跨�
 待任务 F 的 5 项保持原测试及断言：`test_safe_session.py::test_retry_without_safe_checkpoint`；`test_context_runtime.py::test_rejected_output_restores_only_safe_history_or_clean_state[False]`、`test_exception_releases_session_lock_for_next_thread[commit]`、`test_failed_answer_preserves_clarification_and_retry_ignores_dirty_state[output]` 和 `[commit]`。共同现象是输出拒绝或提交异常留下物理 Checkpoint、尚无可信指针，现行策略在重试前拒绝继续执行。观察到的影响是同会话无法续跑，未观察到未审查状态进入后续对话。锁释放用例在后续请求的恢复环节失败，不能从该失败推断锁未释放。归属验证与 Checkpoint 恢复分属不同边界。
 
 本轮只修改测试与维护手册。未运行真实模型、MySQL、Redis 集成及任务 F、G，未提交或推送。
+
+### 18.10 人工决策模块版本和并发结果（本轮修复）
+
+首次审批结果中的计划版本原本按 Long 写入 Jackson 树。Hibernate 7.4.13 的 JSON 快照通过序列化再反序列化生成，小范围整数重读为 IntNode，与实体中的 LongNode 严格比较不等。即使业务数据未变化，提交前的脏检查也可能再次更新决策并增加 @Version，使响应中的版本落后于数据库。现场日志显示首次与重复审批的响应版本为 1 和 2；本轮未使用 MySQL 捕获 SQL，已用相同版本 Hibernate 的实体映射和 JSON 快照验证该误判机制。既有 PESSIMISTIC_WRITE、终态提前返回、saveAndFlush 和 @PreUpdate 保留。
+
+计划执行器使结果版本的 Jackson 节点宽度与当前 JSON 读回一致，超出 int 范围保留 long，JSON 数值和接口格式不变。并发失败日志虽然显示字段重排，Jackson 的对象相等性本身忽略键顺序；LongNode 与 IntNode 的类型差异才会让同值比较失败。集中测试采用精确整数和十进制解析后比较整个 JSON 树，仍检测缺失字段和变更值。重复与并发审批增加数据库提交后版本及结果校验，保留原决策 ID、版本和计划/任务条数断言。
+
+在隔离源码副本中，158 个 Java 源文件、38 个测试源文件编译成功。无数据库验证复现旧快照的 LongNode → IntNode 脏判定，使用实际执行器验证 0、1、int 上限、int 上限 + 1、long 上限的结果均无误判且保留原值；也验证了 JSON 字段顺序、整型宽度、修改值和缺失字段。当前进程没有专用测试库密码，本轮 DecisionModuleTest 30 项未执行，用户报告的 28 通过、2 失败为修复前记录。集中子阶段验收仍待测试库实跑，无迁移变更或真实模型调用。

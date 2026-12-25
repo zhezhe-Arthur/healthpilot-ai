@@ -18,6 +18,8 @@ D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\aut
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\auth\SessionLifecycleTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\auth\SignedCredentialTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\auth\UserSecurityTest.java
+D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\decision\DecisionJdbcPreflightTest.java
+D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\decision\DecisionModuleTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\geo\GeoLocationModuleTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\geo\importer\GeoDatasetModuleTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\geo\importer\GeoImportModuleTest.java

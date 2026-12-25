@@ -25,6 +25,10 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
+import org.springframework.transaction.annotation.Propagation;
+
+import java.util.Optional;
+
 import static com.healthpilot.server.healthplan.exception
         .HealthPlanBusinessException.Reason.*;
 
@@ -281,7 +285,7 @@ public class HealthPlanService {
     /**
      * 校验草稿DTO及任务日期。
      */
-    private void validateDraftRequest(
+    public void validateDraftRequest(
             SaveHealthPlanDraftRequest request
     ) {
         if (request == null) {
@@ -328,4 +332,189 @@ public class HealthPlanService {
             }
         }
     }
+
+    /**
+     * 执行获得用户确认的 AI 健康计划。
+     *
+     * targetId 和 targetVersion 均为空：
+     *     创建并确认新的健康计划。
+     *
+     * targetId 和 targetVersion 均存在：
+     *     调整并确认指定版本的草稿。
+     *
+     * Optional.empty() 表示业务目标已经失效。
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<HealthPlanResponse> applyApprovedPlan(
+            Long userId,
+            Long targetId,
+            Long targetVersion,
+            SaveHealthPlanDraftRequest request
+    ) {
+
+        // 1. 校验计划内容
+        validateDraftRequest(request);
+
+
+        // 2. 校验目标参数
+        if ((targetId == null) != (targetVersion == null)) {
+
+            throw new HealthPlanBusinessException(
+                    INVALID_INPUT,
+                    "计划目标参数不完整"
+            );
+        }
+
+        if (targetId != null
+                && (targetId <= 0 || targetVersion < 0)) {
+
+            throw new HealthPlanBusinessException(
+                    INVALID_INPUT,
+                    "计划目标参数不合法"
+            );
+        }
+
+
+        HealthPlanEntity plan;
+
+        boolean creating = targetId == null;
+
+
+        // 3. 创建新的健康计划
+        if (creating) {
+
+            // 创建决策不得覆盖已经存在的计划
+            boolean exists =
+                    planRepository.existsByUserIdAndWeekStartDate(
+                            userId,
+                            request.weekStartDate()
+                    );
+
+            if (exists) {
+
+                return Optional.empty();
+            }
+
+            plan = new HealthPlanEntity(
+                    userId,
+                    request.weekStartDate(),
+                    request.aiSummary()
+            );
+
+        } else {
+
+            // 4. 获取需要修改的计划并加锁
+            plan = planRepository
+                    .findForUpdateByIdAndUserId(
+                            targetId,
+                            userId
+                    )
+                    .orElse(null);
+
+
+            // 4.1 计划不存在或者不属于当前用户
+            if (plan == null) {
+
+                return Optional.empty();
+            }
+
+
+            // 4.2 刷新锁定后的数据库状态
+            entityManager.refresh(
+                    plan,
+                    LockModeType.PESSIMISTIC_WRITE
+            );
+
+
+            // 4.3 校验目标计划版本
+            if (!Objects.equals(
+                    plan.getVersion(),
+                    targetVersion
+            )) {
+
+                return Optional.empty();
+            }
+
+
+            // 4.4 只允许修改草稿
+            if (!"DRAFT".equals(plan.getStatus())) {
+
+                return Optional.empty();
+            }
+
+
+            // 4.5 禁止修改其他周的计划
+            if (!Objects.equals(
+                    plan.getWeekStartDate(),
+                    request.weekStartDate()
+            )) {
+
+                return Optional.empty();
+            }
+
+
+            // 4.6 更新计划摘要
+            plan.setAiSummary(request.aiSummary());
+        }
+
+
+        // 5. 用户已经确认，计划进入正式状态
+        plan.confirm();
+
+
+        // 6. 保存主计划
+        plan = planRepository.saveAndFlush(plan);
+
+
+        // 7. 调整计划时删除旧任务
+        if (!creating) {
+
+            itemRepository.deleteByPlanId(
+                    plan.getId()
+            );
+
+            itemRepository.flush();
+        }
+
+
+        // 8. 构造新的计划任务
+        List<HealthPlanItemEntity> entities =
+                new ArrayList<>();
+
+        for (HealthPlanItemInput input : request.items()) {
+
+            HealthPlanItemEntity item =
+                    new HealthPlanItemEntity(
+                            plan.getId(),
+                            input.category(),
+                            input.title(),
+                            input.description(),
+                            input.scheduledWeekdays(),
+                            input.targetQuantity(),
+                            input.targetUnit(),
+                            input.sortOrder()
+                    );
+
+            entities.add(item);
+        }
+
+
+        // 9. 批量保存计划任务
+        List<HealthPlanItemEntity> savedItems =
+                itemRepository.saveAllAndFlush(entities);
+
+
+        // 10. 获取数据库中的最终状态
+        entityManager.refresh(plan);
+
+
+        // 11. 返回成功结果
+        return Optional.of(
+                HealthPlanResponse.from(
+                        plan,
+                        savedItems
+                )
+        );
+    }
+
 }
