@@ -384,9 +384,9 @@ class DecisionModuleTest {
     @Test
     void unimplementedDecisionTypeFailsClosed() {
         Proposal p = proposeCreate(a);
-        // 仅构造尚未注册 MEMORY_CHANGE 执行器的测试夹具。
+        // 仅构造尚未注册 PROFILE_UPDATE 执行器的测试夹具。
         assertEquals(1, db.update("""
-                UPDATE decision_requests SET decision_type = 'MEMORY_CHANGE'
+                UPDATE decision_requests SET decision_type = 'PROFILE_UPDATE'
                 WHERE id = ? AND user_id = ?
                 """, p.id(), a.id()));
         assertHttp(501, () -> approve(a, p));

@@ -31,6 +31,7 @@ D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\hea
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\healthprofile\HealthDataRepositoryTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\healthprofile\HealthProfileControllerTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\location\InternalUserLocationTest.java
+D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\memory\UserMemoryModuleTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\support\IsolatedTestInitializer.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\user\UserRepositoryTest.java
 D:\AI\healthpilot-ai\healthpilot-server\src\test\java\com\healthpilot\server\weeklyassessment\WeeklyAssessmentDatabaseTest.java

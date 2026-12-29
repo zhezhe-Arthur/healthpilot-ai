@@ -340,7 +340,7 @@ class AgentHttpBoundaryTest {
                 .require(
                         "scope",
                         "health-profile:read health-goals:read"
-                                + " user-location:read"
+                                + " user-location:read user-memories:read"
                 )
 
                 .build()
@@ -458,7 +458,7 @@ class AgentHttpBoundaryTest {
         // 8. 验证委托权限范围
         assertEquals(
                 "health-profile:read health-goals:read"
-                        + " user-location:read",
+                        + " user-location:read user-memories:read",
                 firstDelegation.get("scope")
         );
 

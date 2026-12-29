@@ -34,6 +34,11 @@ def test_agent_receives_complete_request(mode):
             "weekEndDate": "2026-12-06",
             "reason": "环境查询服务不可用",
         },
+        "longTermMemoryContext": {
+            "status": "unavailable",
+            "reason": "长期记忆读取服务不可用",
+            "memories": [],
+        },
     }
     assert actual["mode"] == mode
     assert actual["weekStartDate"] == "2026-11-30"

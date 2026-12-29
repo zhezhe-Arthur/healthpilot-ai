@@ -37,6 +37,11 @@ def test_adjust_same_week_draft_preserves_context_and_revision(guard):
             "weekEndDate": "2026-12-06",
             "reason": "环境查询服务不可用",
         },
+        "longTermMemoryContext": {
+            "status": "unavailable",
+            "reason": "长期记忆读取服务不可用",
+            "memories": [],
+        },
     }
     assert actual["targetPlan"]["plan"]["weekStartDate"] == actual["weekStartDate"]
     assert actual["previousPlan"]["weekStartDate"] == "2026-11-23"

@@ -118,6 +118,21 @@ public class SecurityConfig {
                                         + DelegationJwtService.USER_LOCATION_READ
                         )
 
+                        // 查询当前委托用户的长期记忆
+                        .requestMatchers(
+
+                                HttpMethod.GET,
+
+                                "/internal/api/v1/memories",
+
+                                "/internal/api/v1/memories/by-key"
+
+                        ).hasAuthority(
+
+                                "SCOPE_"
+                                        + DelegationJwtService.USER_MEMORIES_READ
+                        )
+
                         // 未明确授权的内部接口全部禁止访问
                         .anyRequest().denyAll()
                 )

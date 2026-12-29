@@ -1,5 +1,7 @@
 import logging
 
+from app.services.long_term_memory import RequestMemoryReader
+
 from dataclasses import dataclass, field
 
 from app.infrastructure.service_auth import (
@@ -199,6 +201,12 @@ class EnvironmentToolContext:
         repr=False,
     )
 
+    # 本次请求独立的长期记忆读取服务
+    memory_reader: RequestMemoryReader | None = field(
+        default=None,
+        repr=False,
+    )
+
     # 获取本轮可信所在地
     def resolve_location(self) -> LocationResolution:
 
@@ -255,20 +263,24 @@ class BusinessRequestContext:
     def make_environment_context(
             self,
     ) -> EnvironmentToolContext:
-
         location_resolver = None
 
-        # 环境服务可用且没有直接提供位置时，
-        # 创建本次请求独立的所在地加载器。
+        # 1. 构造惰性所在地解析器
         if (
-            self.environment_service is not None
-            and self.location is None
+                self.environment_service is not None
+                and self.location is None
         ):
-
             location_resolver = RequestLocationResolver(
                 loader=self.get_user_location,
             )
 
+        # 2. 构造本轮长期记忆读取服务
+        memory_reader = RequestMemoryReader(
+            java_client=self.java_client,
+            auth_context=self.auth_context,
+        )
+
+        # 3. 构造Agent运行上下文
         return EnvironmentToolContext(
 
             service=self.environment_service,
@@ -276,6 +288,8 @@ class BusinessRequestContext:
             location=self.location,
 
             location_resolver=location_resolver,
+
+            memory_reader=memory_reader,
         )
 
 

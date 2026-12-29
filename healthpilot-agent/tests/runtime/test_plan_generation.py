@@ -20,6 +20,7 @@ from app.schemas.health_profile import HealthProfileResponse
 from app.schemas.intent import IntentType
 from app.schemas.route import RouteTarget
 from app.schemas.user_location import UserLocationResponse
+from app.schemas.user_memory import InternalUserMemoryPageResponse
 from app.services.plan_request_builder import (
     PlanPreparationError, build_plan_request, resolve_week_start,
 )
@@ -42,6 +43,9 @@ def context():
     client = Mock(spec=java.JavaBusinessClient)
     client.get_health_profile.return_value = HealthProfileResponse.model_validate(profile_data())
     client.get_health_goals.return_value = [HealthGoalResponse.model_validate(goal_data())]
+    client.get_user_memories.return_value = InternalUserMemoryPageResponse(
+        memories=[], page=0, size=8, has_next=False,
+    )
     return BusinessRequestContext(
         AuthenticatedContext("java", 7319, str(uuid4()), 0, 30, "never.in.prompt"), client,
     )

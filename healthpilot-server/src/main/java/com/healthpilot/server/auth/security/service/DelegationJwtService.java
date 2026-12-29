@@ -37,18 +37,33 @@ public class DelegationJwtService {
     public static final String USER_LOCATION_READ =
             "user-location:read";
 
-    // 原有聊天权限组合
+    // 用户长期记忆只读权限
+    public static final String USER_MEMORIES_READ =
+            "user-memories:read";
+
+
+    // 旧版聊天权限：画像和目标
     private static final String LEGACY_CHAT_READ =
+
             HEALTH_PROFILE_READ + " "
                     + HEALTH_GOALS_READ;
 
-    // 新的聊天权限组合
-    private static final String CHAT_READ =
-            HEALTH_PROFILE_READ + " "
-                    + HEALTH_GOALS_READ + " "
+
+    // 上一版聊天权限：画像、目标和所在地
+    private static final String LOCATION_CHAT_READ =
+
+            LEGACY_CHAT_READ + " "
                     + USER_LOCATION_READ;
 
-    // 允许的委托权限
+
+    // 最新聊天权限：画像、目标、所在地和长期记忆
+    private static final String CHAT_READ =
+
+            LOCATION_CHAT_READ + " "
+                    + USER_MEMORIES_READ;
+
+
+    // 允许的委托权限白名单
     private static final Set<String> READ_GRANTS = Set.of(
 
             HEALTH_PROFILE_READ,
@@ -57,9 +72,13 @@ public class DelegationJwtService {
 
             USER_LOCATION_READ,
 
+            USER_MEMORIES_READ,
+
             LEGACY_CHAT_READ,
 
             HEALTH_GOALS_READ + " " + HEALTH_PROFILE_READ,
+
+            LOCATION_CHAT_READ,
 
             CHAT_READ
     );

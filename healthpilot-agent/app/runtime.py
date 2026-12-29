@@ -6,7 +6,9 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
-
+from app.services.long_term_memory import (
+    build_plan_memory,
+)
 from app.guardrails.llm_guard import (
     check_output,
     guarded_call,
@@ -592,6 +594,42 @@ def run_weekly_plan(
         payload = request.model_dump(
             mode="json",
             by_alias=True,
+        )
+
+        # 读取本轮长期记忆服务
+        memory_reader = (
+
+            environment_context.memory_reader
+
+            if environment_context is not None
+
+            else None
+        )
+
+        # 构建七天计划长期记忆上下文
+        plan_memory = build_plan_memory(
+            memory_reader
+        )
+
+        # 正式业务请求中，健康限制读取失败时停止生成
+        if (
+                memory_reader is not None
+                and plan_memory["status"] in (
+                "unavailable",
+                "incomplete_constraints",
+        )
+        ):
+            return review(
+                plan_memory["reason"]
+            )
+
+        # 将长期记忆注入模型输入
+        payload["longTermMemoryContext"] = plan_memory
+
+        # 仅记录状态，不打印用户健康资料
+        logger.info(
+            "七天计划长期记忆状态：%s",
+            plan_memory["status"],
         )
 
         # 由可信 Runtime 构建计划环境上下文

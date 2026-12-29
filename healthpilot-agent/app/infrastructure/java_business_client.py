@@ -28,6 +28,16 @@ from app.infrastructure.service_jwt_issuer import (
     ServiceJwtIssuerConfigurationError,
 )
 
+import re
+
+from typing import get_args
+
+from app.schemas.user_memory import (
+    MemoryCategory,
+    MEMORY_KEY_PATTERN,
+    InternalUserMemoryResponse,
+    InternalUserMemoryPageResponse,
+)
 
 # 1. 统一业务客户端异常
 
@@ -89,6 +99,14 @@ class JavaBusinessClient:
 
     USER_LOCATION_PATH = (
         "/internal/api/v1/user-location"
+    )
+
+    USER_MEMORIES_PATH = (
+        "/internal/api/v1/memories"
+    )
+
+    USER_MEMORY_BY_KEY_PATH = (
+        "/internal/api/v1/memories/by-key"
     )
 
     def __init__(self) -> None:
@@ -341,39 +359,55 @@ class JavaBusinessClient:
 
     # 5. 内部GET请求
     def _get(
-        self,
-        path: str,
-        context: AuthenticatedContext,
+            self,
+            path: str,
+            context: AuthenticatedContext,
+            *,
+            params: dict[str, str | int] | None = None,
     ) -> dict | list:
 
-        # 1. 当前只允许访问已定义的业务接口
+        # 1. 接口白名单
         if path not in (
-            self.HEALTH_PROFILE_PATH,
-            self.HEALTH_GOALS_PATH,
-            self.USER_LOCATION_PATH,
+                self.HEALTH_PROFILE_PATH,
+                self.HEALTH_GOALS_PATH,
+                self.USER_LOCATION_PATH,
+                self.USER_MEMORIES_PATH,
+                self.USER_MEMORY_BY_KEY_PATH,
         ):
             raise ValueError(
                 "不允许访问该Java业务接口"
             )
 
-        # 2. 构造认证请求头
+        # 2. 构造本次请求认证信息
         headers = self._build_auth_headers(
             context
         )
 
-        # 3. 创建独立HTTP请求
+        # 3. 创建HTTP请求
         request = httpx.Request(
             method="GET",
             url=self._base_url + path,
             headers=headers,
+            params=params,
         )
 
-        # 4. 执行HTTP请求
+        # 4. 执行请求
         try:
 
-            response = self._client.send(request, stream=True)
+            response = self._client.send(
+                request,
+                stream=True,
+            )
+
             try:
-                return self._parse_response(response, list if path == self.HEALTH_GOALS_PATH else dict)
+
+                return self._parse_response(
+                    response,
+                    list
+                    if path == self.HEALTH_GOALS_PATH
+                    else dict,
+                )
+
             finally:
                 response.close()
 
@@ -442,7 +476,128 @@ class JavaBusinessClient:
                 "Java所在地数据结构不合法"
             ) from None
 
+    def get_user_memories(
+            self,
+            context: AuthenticatedContext,
+            *,
+            category: MemoryCategory | None = None,
+            page: int = 0,
+            size: int = 8,
+    ) -> InternalUserMemoryPageResponse:
+
+        # 1. 校验查询参数
+        if category is not None:
+            if category not in get_args(MemoryCategory):
+                raise ValueError("记忆分类不合法")
+
+        if type(page) is not int or not 0 <= page <= 1000:
+            raise ValueError("记忆分页页码不合法")
+
+        if type(size) is not int or not 1 <= size <= 8:
+            raise ValueError("记忆分页大小不合法")
+
+        # 2. 构造请求参数
+        params = {
+            "page": page,
+            "size": size,
+        }
+
+        if category is not None:
+            params["category"] = category
+
+        # 3. 调用Java
+        data = self._get(
+            path=self.USER_MEMORIES_PATH,
+            context=context,
+            params=params,
+        )
+
+        # 4. 验证返回结构
+        try:
+
+            result = (
+                InternalUserMemoryPageResponse
+                .model_validate(data)
+            )
+
+        except ValidationError:
+
+            raise JavaBusinessResponseError(
+                "Java长期记忆响应结构不合法"
+            ) from None
+
+        # 5. 校验返回数据与请求一致
+        if result.page != page or result.size != size:
+            raise JavaBusinessResponseError(
+                "Java长期记忆分页响应不一致"
+            )
+
+        if category is not None:
+
+            if any(
+                    item.category != category
+                    for item in result.memories
+            ):
+                raise JavaBusinessResponseError(
+                    "Java长期记忆分类响应不一致"
+                )
+
+        return result
+
     # 9. 释放HTTP连接资源
     def close(self) -> None:
 
         self._client.close()
+
+    def get_user_memory_by_key(
+            self,
+            context: AuthenticatedContext,
+            memory_key: str,
+    ) -> InternalUserMemoryResponse | None:
+
+        # 1. 校验记忆编码
+        if (
+                not isinstance(memory_key, str)
+                or len(memory_key) > 128
+                or not re.fullmatch(
+            MEMORY_KEY_PATTERN,
+            memory_key,
+        )
+        ):
+            raise ValueError("记忆编码不合法")
+
+        # 2. 调用Java
+        try:
+
+            data = self._get(
+                path=self.USER_MEMORY_BY_KEY_PATH,
+                context=context,
+                params={
+                    "memoryKey": memory_key,
+                },
+            )
+
+        except JavaBusinessNotFoundError:
+            return None
+
+        # 3. 验证返回结构
+        try:
+
+            result = (
+                InternalUserMemoryResponse
+                .model_validate(data)
+            )
+
+        except ValidationError:
+
+            raise JavaBusinessResponseError(
+                "Java长期记忆响应结构不合法"
+            ) from None
+
+        # 4. 防止返回与请求不一致的数据
+        if result.memory_key != memory_key:
+            raise JavaBusinessResponseError(
+                "Java长期记忆编码响应不一致"
+            )
+
+        return result
