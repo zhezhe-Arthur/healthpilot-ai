@@ -48,6 +48,9 @@ import com.healthpilot.server.decision.executor.DecisionExecutionCommand;
 import com.healthpilot.server.decision.executor.DecisionExecutionResult;
 import com.healthpilot.server.decision.executor.DecisionExecutorDispatcher;
 
+import com.healthpilot.server.agent.repository.AgentDecisionResumptionRepository;
+import com.healthpilot.server.agent.enums.AgentResumptionStatus;
+
 
 
 
@@ -79,6 +82,8 @@ public class DecisionService {
 
     private final DecisionExecutorDispatcher executorDispatcher;
 
+    private final AgentDecisionResumptionRepository resumptionRepository;
+
     public DecisionService(
             DecisionRequestRepository decisionRepository,
             AgentMessageRepository messageRepository,
@@ -87,7 +92,8 @@ public class DecisionService {
             HealthPlanService healthPlanService,
             JsonMapper jsonMapper,
             Validator validator,
-            DecisionExecutorDispatcher executorDispatcher
+            DecisionExecutorDispatcher executorDispatcher,
+            AgentDecisionResumptionRepository resumptionRepository
     ) {
 
         this.decisionRepository = decisionRepository;
@@ -98,6 +104,7 @@ public class DecisionService {
         this.jsonMapper = jsonMapper;
         this.validator = validator;
         this.executorDispatcher = executorDispatcher;
+        this.resumptionRepository = resumptionRepository;
     }
 
     /**
@@ -648,6 +655,24 @@ public class DecisionService {
                 request
         );
 
+        // 检查当前决策是否关联 Agent 人工审批
+        var linkedResumption = resumptionRepository
+                .findByDecisionId(decisionId);
+
+        // HITL 申请必须校验会话归属并加锁
+        if (linkedResumption.isPresent()) {
+
+            conversationRepository
+                    .findOwnedConversationForUpdate(
+                            linkedResumption.get().conversationId(),
+                            userId,
+                            ConversationStatus.ACTIVE
+                    )
+                    .orElseThrow(() ->
+                            notFound("审批会话不存在")
+                    );
+        }
+
 
         // 2. 获取决策记录并加悲观锁
         DecisionRequestEntity decision =
@@ -658,6 +683,29 @@ public class DecisionService {
                         () -> notFound("决策不存在")
                 );
 
+        // 再次确认 HITL 恢复任务状态
+        if (linkedResumption.isPresent()) {
+
+            var resumption = resumptionRepository
+                    .findByDecisionIdForUpdate(decisionId)
+                    .orElseThrow(() ->
+                            conflict("审批恢复任务不存在")
+                    );
+
+            if (decision.getDecisionType()
+                    != DecisionType.MEMORY_CHANGE) {
+
+                throw conflict("审批恢复任务类型不一致");
+            }
+
+            if (decision.isPending()
+
+                    && resumption.status()
+                    != AgentResumptionStatus.WAITING_DECISION) {
+
+                throw conflict("当前恢复任务不允许执行业务审批");
+            }
+        }
 
         DecisionStatus status = decision.getStatus();
 
@@ -790,15 +838,33 @@ public class DecisionService {
     }
 
     /**
-     * 保存最终决策状态，并返回最新版本。
+     * 保存最终决策，并登记 Agent 恢复任务。
      */
     private DecisionResponse saveResolvedDecision(
             DecisionRequestEntity decision
     ) {
 
+        // 1. 持久化业务审批终态
         DecisionRequestEntity saved =
                 decisionRepository.saveAndFlush(decision);
 
+        // 2. 仅长期记忆审批可能关联 Agent 恢复任务
+        if (saved.getDecisionType()
+                == DecisionType.MEMORY_CHANGE) {
+
+            var resumption = resumptionRepository
+                    .findByDecisionId(saved.getId());
+
+            // 兼容第19阶段没有暂停 Agent 的普通记忆审批
+            if (resumption.isPresent()) {
+
+                resumptionRepository.markPendingResume(
+                        saved.getId()
+                );
+            }
+        }
+
+        // 3. 返回业务审批结果
         return DecisionResponse.from(saved);
     }
 

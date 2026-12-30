@@ -7,6 +7,7 @@ import com.healthpilot.server.agent.dto.ChatRequest;
 import com.healthpilot.server.agent.dto.ChatResponse;
 import com.healthpilot.server.agent.service.AgentService;
 import com.healthpilot.server.agent.exception.AgentClientException;
+import com.healthpilot.server.agent.repository.AgentFirstTurnRepository;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,6 +28,7 @@ class AgentServiceTest {
             "22222222-2222-4222-8222-222222222222";
 
     private AgentClient agentClient;
+    private AgentFirstTurnRepository firstTurns;
 
     private AgentService agentService;
 
@@ -38,11 +40,15 @@ class AgentServiceTest {
 
         agentClient = mock(AgentClient.class);
 
+        firstTurns = mock(AgentFirstTurnRepository.class);
+        when(firstTurns.reserve(eq(10086L), anyString())).thenReturn(THREAD_ID);
         agentService = new AgentService(
                 agentClient,
                 mock(ConversationService.class),
                 mock(MessageService.class),
-                mock(AgentHistoryMapper.class)
+                mock(AgentHistoryMapper.class),
+                mock(com.healthpilot.server.agent.service.AgentMemoryApprovalService.class),
+                firstTurns
         );
     }
 
@@ -50,11 +56,11 @@ class AgentServiceTest {
     @Test
     void shouldChatSuccessfully() {
 
-        when(agentClient.chat(
+        when(agentClient.chatFirstTurn(
                 10086L,
                 SESSION_ID,
                 "你好",
-                null
+                THREAD_ID
         )).thenReturn(
 
                 new AgentChatResponse(
@@ -81,11 +87,11 @@ class AgentServiceTest {
 
         assertEquals("您好", response.data());
 
-        verify(agentClient).chat(
+        verify(agentClient).chatFirstTurn(
                 10086L,
                 SESSION_ID,
                 "你好",
-                null
+                THREAD_ID
         );
     }
 
@@ -132,11 +138,11 @@ class AgentServiceTest {
     @Test
     void shouldHideReviewData() {
 
-        when(agentClient.chat(
+        when(agentClient.chatFirstTurn(
                 10086L,
                 SESSION_ID,
                 "生成计划",
-                null
+                THREAD_ID
         )).thenReturn(
 
                 new AgentChatResponse(
@@ -175,11 +181,11 @@ class AgentServiceTest {
     @Test
     void shouldHideRejectedData() {
 
-        when(agentClient.chat(
+        when(agentClient.chatFirstTurn(
                 10086L,
                 SESSION_ID,
                 "测试",
-                null
+                THREAD_ID
         )).thenReturn(
 
                 new AgentChatResponse(
@@ -222,11 +228,11 @@ class AgentServiceTest {
                         null
                 );
 
-        when(agentClient.chat(
+        when(agentClient.chatFirstTurn(
                 10086L,
                 SESSION_ID,
                 "你好",
-                null
+                THREAD_ID
         )).thenThrow(failure);
 
         AgentClientException exception =

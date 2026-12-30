@@ -163,12 +163,16 @@ public class IsolatedTestInitializer implements
                 Base64.getEncoder()
                         .encodeToString(loginGuardSecret);
 
+        int testPort = Integer.parseInt(System.getenv().getOrDefault("TEST_DB_PORT", "3306"));
+        if (testPort < 1 || testPort > 65535) {
+            throw new IllegalArgumentException("TEST_DB_PORT 不合法");
+        }
         // 3. 覆盖测试环境配置
         TestPropertyValues.of(
 
                 // 独立测试数据库
                 "spring.datasource.url="
-                        + "jdbc:mysql://127.0.0.1:3306/healthpilot_test_db",
+                        + "jdbc:mysql://127.0.0.1:" + testPort + "/healthpilot_test_db",
 
                 // 普通 Spring 测试只允许替身。真实 Redis 用例单独创建连接。
                 "spring.data.redis.url=redis://127.0.0.1:9/0",

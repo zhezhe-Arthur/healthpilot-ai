@@ -255,6 +255,11 @@ public class GlobalExceptionHandler {
             }
 
             // 请求超过限流额度
+            case "AGENT_APPROVAL_CONFLICT" -> {
+                status = HttpStatus.CONFLICT;
+                message = "会话审批状态已变化，请刷新后重试";
+            }
+
             case "AGENT_RATE_LIMITED" -> {
 
                 status = HttpStatus.TOO_MANY_REQUESTS;

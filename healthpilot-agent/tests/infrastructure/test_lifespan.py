@@ -74,10 +74,13 @@ def test_restart_has_fresh_client_and_no_shared_identity(redis_mocks, lifespan_r
             assert set(state._state) == {
                 "java_business_client", "checkpointer", "health_agent",
                 "safe_checkpoint_registry", "thread_ownership_repository", "environment_service",
+                "pending_interrupt_repository",
             }
             assert state.health_agent is not previous_agent
             assert state.health_agent.checkpointer is state.checkpointer
-            lifespan_resources.agent_factory.assert_called_with(state.checkpointer)
+            lifespan_resources.agent_factory.assert_called_with(state.checkpointer, enable_memory_hitl=True)
+            lifespan_resources.pending_factory.assert_called_with(engine=lifespan_resources.engine)
+            assert state.pending_interrupt_repository is lifespan_resources.pending_factory.return_value
             lifespan_resources.safe_factory.assert_called_with(engine=lifespan_resources.engine)
             lifespan_resources.owner_factory.assert_called_with(engine=lifespan_resources.engine)
             assert state.thread_ownership_repository is lifespan_resources.owner_factory.return_value

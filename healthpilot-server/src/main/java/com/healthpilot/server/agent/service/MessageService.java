@@ -254,9 +254,8 @@ public class MessageService {
                         .filter(message ->
                                 message.getRole()
                                         == MessageRole.ASSISTANT
-                                        && READY_STATUS.equals(
-                                        message.getResponseStatus()
-                                )
+                                        && (READY_STATUS.equals(message.getResponseStatus())
+                                            || "WAITING_APPROVAL".equals(message.getResponseStatus()))
                         )
                         .map(AgentMessage::getId)
                         .toList();

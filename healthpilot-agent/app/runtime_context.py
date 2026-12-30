@@ -8,6 +8,13 @@ from app.infrastructure.service_auth import (
     AuthenticatedContext,
 )
 
+from threading import Event
+
+from app.schemas.agent_approval import (
+    AgentResumeRequest,
+    ApprovalInterruptPayload,
+)
+
 from app.infrastructure.java_business_client import (
     JavaBusinessClient,
     JavaBusinessClientError,
@@ -139,6 +146,7 @@ class RequestLocationResolver:
             )
 
 
+
 class EnvironmentToolBudget:
     """单次 Agent 请求的环境工具调用预算。"""
 
@@ -149,6 +157,7 @@ class EnvironmentToolBudget:
         self._remaining = {
             "environment": 3,
             "search": 1,
+            "memory_approval": 1,
         }
 
     def claim(
@@ -174,6 +183,27 @@ class EnvironmentToolBudget:
 
 
 @dataclass(frozen=True)
+class MemoryApprovalResumeContext:
+    """由可信 Runtime 构造的审批恢复上下文。"""
+
+    # 原来暂停时持久化的审批数据
+    payload: ApprovalInterruptPayload = field(
+        repr=False,
+    )
+
+    # Java 已经完成的审批结果
+    decision: AgentResumeRequest = field(
+        repr=False,
+    )
+
+    # 审批结果是否已交付给原工具调用
+    delivered: Event = field(
+        default_factory=Event,
+        repr=False,
+        compare=False,
+    )
+
+@dataclass(frozen=True)
 class EnvironmentToolContext:
     """注入 Agent 的请求级环境上下文。"""
 
@@ -185,6 +215,18 @@ class EnvironmentToolContext:
 
     # 可信业务层提供的已确认所在区域
     location: LocationInfo | None = field(
+        default=None,
+        repr=False,
+    )
+
+    # 本轮可信用户原始输入
+    memory_approval_user_text: str | None = field(
+        default=None,
+        repr=False,
+    )
+
+    # 人工审批恢复上下文
+    memory_approval_resume: MemoryApprovalResumeContext | None = field(
         default=None,
         repr=False,
     )

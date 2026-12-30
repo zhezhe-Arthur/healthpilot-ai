@@ -167,6 +167,7 @@ def verify_checkpoint_database(
                 "agent_safe_checkpoints",
                 "agent_pending_clarifications",
                 "agent_thread_ownership",
+                "agent_pending_interrupts",
             ):
 
                 connection.exec_driver_sql(

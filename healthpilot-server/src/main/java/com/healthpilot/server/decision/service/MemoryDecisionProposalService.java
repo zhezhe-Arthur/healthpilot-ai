@@ -33,6 +33,11 @@ import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import java.util.Optional;
 
+import com.healthpilot.server.agent.dto.AgentApprovalRequest;
+import com.healthpilot.server.memory.dto.CreateUserMemoryRequest;
+import com.healthpilot.server.memory.enums.MemorySource;
+import org.springframework.transaction.annotation.Propagation;
+
 /**
  * 长期记忆人工决策候选申请服务。
  *
@@ -396,5 +401,241 @@ public class MemoryDecisionProposalService {
                 HttpStatus.CONFLICT,
                 message
         );
+    }
+
+    /**
+     * 根据已经持久化的 Agent 暂停消息创建审批申请。
+     *
+     * 必须参与外部聊天持久化事务。
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public DecisionResponse createAgentMemoryDecision(
+            Long userId,
+            Long sourceMessageId
+    ) {
+
+        // 1. 校验身份
+        validateIdentity(userId, sourceMessageId);
+
+        // 2. 获取来源消息
+        AgentMessage message = messageRepository
+                .findById(sourceMessageId)
+                .orElseThrow(() ->
+                        notFound("来源消息不存在")
+                );
+
+        // 3. 校验会话归属
+        conversationRepository
+                .findOwnedConversationForUpdate(
+                        message.getConversationId(),
+                        userId,
+                        ConversationStatus.ACTIVE
+                )
+                .orElseThrow(() ->
+                        notFound("来源消息不存在")
+                );
+
+        // 4. 验证 Agent 暂停消息
+        if (message.getRole() != MessageRole.ASSISTANT
+
+                || !"WAITING_APPROVAL".equals(
+                message.getResponseStatus()
+        )
+
+                || !"HEALTH_CHAT".equals(
+                message.getIntent()
+        )) {
+
+            throw badRequest("来源审批消息状态不合法");
+        }
+
+        // 5. 解析经过 Java 保存的审批申请
+        AgentApprovalRequest approval;
+
+        try {
+
+            approval = jsonMapper.treeToValue(
+                    message.getResponsePayload(),
+                    AgentApprovalRequest.class
+            );
+
+        } catch (RuntimeException exception) {
+
+            throw badRequest("Agent 审批申请数据异常");
+        }
+
+        if (approval == null
+                || !validator.validate(approval).isEmpty()
+                || !"MEMORY_CHANGE".equals(
+                String.valueOf(approval.decisionType())
+        )) {
+
+            throw badRequest("Agent 审批申请不合法");
+        }
+
+        // 6. 转换为已有的长期记忆候选 DTO
+        var change = approval.memoryChange();
+
+        CreateUserMemoryRequest memory =
+                jsonMapper.treeToValue(
+                        jsonMapper.valueToTree(change.memory()),
+                        CreateUserMemoryRequest.class
+                );
+
+        Long targetId = change.targetId() == null
+                ? null
+                : Long.valueOf(
+                change.targetId().toString()
+        );
+
+        Long targetVersion = change.targetVersion() == null
+                ? null
+                : Long.valueOf(
+                change.targetVersion().toString()
+        );
+
+        MemoryChangeProposal proposal =
+                new MemoryChangeProposal(
+                        memory,
+                        targetId,
+                        targetVersion
+                );
+
+        // 7. 验证业务候选
+        if (!validator.validate(proposal).isEmpty()
+
+                || memory.source() != MemorySource.USER_STATEMENT
+
+                || (targetId == null) != (targetVersion == null)) {
+
+            throw badRequest("长期记忆修改候选不合法");
+        }
+
+        // 8. 防止来源消息重复创建审批
+        Optional<DecisionRequestEntity> previous =
+                decisionRepository
+                        .findByUserIdAndSourceMessageIdAndCandidateIndex(
+                                userId,
+                                sourceMessageId,
+                                CANDIDATE_INDEX
+                        );
+
+        if (previous.isPresent()) {
+
+            DecisionRequestEntity existing = previous.get();
+
+            if (existing.getDecisionType()
+                    != DecisionType.MEMORY_CHANGE
+
+                    || !Objects.equals(
+                    existing.getTargetId(),
+                    targetId
+            )
+
+                    || !Objects.equals(
+                    existing.getTargetVersion(),
+                    targetVersion
+            )) {
+
+                throw conflict("来源消息已绑定其他审批");
+            }
+
+            return DecisionResponse.from(existing);
+        }
+
+        // 9. 检查目标记忆是否仍然有效
+        boolean targetMatches = matchesAgentMemoryTarget(
+                userId,
+                proposal
+        );
+
+        LocalDateTime now = LocalDateTime
+                .now(ZoneOffset.UTC)
+                .truncatedTo(ChronoUnit.MICROS);
+
+        // 10. 创建待确认决策
+        DecisionRequestEntity decision =
+                new DecisionRequestEntity(
+
+                        userId,
+
+                        sourceMessageId,
+
+                        CANDIDATE_INDEX,
+
+                        DecisionType.MEMORY_CHANGE,
+
+                        targetId,
+
+                        targetVersion,
+
+                        targetId == null
+                                ? "新增长期健康记忆"
+                                : "修改长期健康记忆",
+
+                        "用户确认后才更新长期记忆",
+
+                        jsonMapper.valueToTree(memory),
+
+                        now,
+
+                        now.plusHours(EXPIRATION_HOURS)
+                );
+
+        // 11. 目标已经变化，直接标记失效
+        if (!targetMatches) {
+
+            decision.markStale(now);
+        }
+
+        // 12. 保存申请
+        return DecisionResponse.from(
+                decisionRepository.saveAndFlush(decision)
+        );
+    }
+
+    /**
+     * 检查 Agent 提交的长期记忆修改目标。
+     */
+    private boolean matchesAgentMemoryTarget(
+            Long userId,
+            MemoryChangeProposal proposal
+    ) {
+
+        Optional<UserMemoryResponse> existing =
+                memoryService.findByKey(
+                        userId,
+                        proposal.memory().memoryKey()
+                );
+
+        // 新增记忆时必须不存在对应记录
+        if (proposal.targetId() == null) {
+
+            return existing.isEmpty();
+        }
+
+        if (existing.isEmpty()) {
+
+            return false;
+        }
+
+        UserMemoryResponse memory = existing.get();
+
+        // 验证目标身份、版本、状态、来源及分类
+        return Objects.equals(
+                memory.id(),
+                proposal.targetId().toString()
+        )
+
+                && Objects.equals(
+                memory.version(),
+                proposal.targetVersion()
+        )
+
+                && memory.status() == MemoryStatus.ACTIVE
+
+                && memory.source() == MemorySource.USER_STATEMENT
+
+                && memory.category() == proposal.memory().category();
     }
 }

@@ -36,6 +36,10 @@ from app.tools.environment.agent_tools import (
     ENVIRONMENT_TOOLS,
 )
 
+from app.tools.memory.approval_tools import  MEMORY_APPROVAL_TOOLS
+
+from app.middleware.memory_approval import MemoryApprovalMiddleware
+
 # 专业 Skills 所在目录
 SKILLS_DIR = Path(__file__).resolve().parents[1] / "skills"
 
@@ -200,11 +204,50 @@ SYSTEM_PROMPT = """
 
     13. 修改长期记忆必须经过用户明确确认，
         不能将候选记忆直接当作已经保存的正式数据。
+
+"""
+
+MEMORY_APPROVAL_PROMPT = """
+    长期记忆人工审批规则：
+
+    1. 用户明确提出记住、保存或者修改长期记忆时，
+       使用 propose_memory_change 工具提出修改申请。
+
+    2. 仅允许保存用户本人明确陈述的信息，
+       不得将 AI 推测作为用户健康事实。
+
+    3. evidence 必须是本轮用户原文中的连续文字。
+
+    4. 修改已有记忆时，应使用其实际 memory_key。
+       不得凭空猜测已有记忆的编码。
+
+    5. 每轮最多提交一条长期记忆修改申请。
+
+    6. propose_memory_change 必须独立调用，
+       不得与其他工具并行提交。
+
+    7. 提出申请不代表数据已经保存。
+       必须等待人工审批结果。
+
+    8. APPROVED 表示记忆修改已经成功。
+       REJECTED 表示用户拒绝。
+       EXPIRED 表示审批过期。
+       STALE 表示原数据已经变化，修改未执行。
+
+    9. 不得在审批恢复后重复提交相同申请。
+
+    10. 不使用本工具修改正式健康画像、
+        正式健康目标以及七天健康计划。
+
+    11. 不支持通过本工具删除长期记忆。
+
 """
 
 # 4. Health Agent 工厂函数
 def create_health_agent(
     checkpointer: BaseCheckpointSaver,
+    *,
+    enable_memory_hitl: bool = False,
 ):
     """
     创建 Health Agent。
@@ -224,13 +267,48 @@ def create_health_agent(
             "Health Agent 必须提供 Checkpointer"
         )
 
+    tools = [
+        *ENVIRONMENT_TOOLS,
+        *MEMORY_TOOLS,
+    ]
+
+    middleware = [
+        SafetyMiddleware(
+            structured_output=False,
+        ),
+    ]
+
+    system_prompt = SYSTEM_PROMPT
+
+    if enable_memory_hitl:
+        tools.extend(
+            MEMORY_APPROVAL_TOOLS
+        )
+
+        middleware.append(
+            MemoryApprovalMiddleware()
+        )
+
+        system_prompt = system_prompt.replace(
+            "当前工具全部为只读工具。",
+            "长期记忆查询工具为只读工具。",
+        )
+
+        system_prompt = system_prompt.replace(
+            "不得声称已经新增、修改或者删除长期记忆。",
+            "只有收到可信的 APPROVED 审批结果后，"
+            "才能声称长期记忆已经新增或修改。",
+        )
+
+        system_prompt += MEMORY_APPROVAL_PROMPT
+
     return create_deep_agent(
 
         # 大语言模型
         model=model,
 
         # 注册只读环境感知工具和长期记忆工具
-        tools=[*ENVIRONMENT_TOOLS, *MEMORY_TOOLS],
+        tools=tools,
 
         # 声明请求级运行上下文
         context_schema=EnvironmentToolContext,
@@ -239,7 +317,7 @@ def create_health_agent(
         subagents=[],
 
         # 系统提示词
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=system_prompt,
 
         # 文件系统后端
         backend=backend,
@@ -260,11 +338,7 @@ def create_health_agent(
         ],
 
         # 健康安全审查中间件
-        middleware=[
-            SafetyMiddleware(
-                structured_output=False,
-            ),
-        ],
+        middleware=middleware,
     )
 
 

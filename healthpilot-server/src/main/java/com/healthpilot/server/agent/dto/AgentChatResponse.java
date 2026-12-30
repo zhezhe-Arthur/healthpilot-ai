@@ -28,7 +28,21 @@ public record AgentChatResponse(
         List<Map<String, Object>> memory_candidates,
 
         // 健康计划调整依据
-        Map<String, Object> adjustment_target
+        Map<String, Object> adjustment_target,
+        AgentApprovalRequest approval_request
 
 ) {
+    public AgentChatResponse {
+        if ("WAITING_APPROVAL".equals(status)) {
+            new AgentWaitingApprovalResponse(status, thread_id, intent, data, messages,
+                    memory_candidates, adjustment_target, approval_request);
+        } else if (approval_request != null) {
+            throw new IllegalArgumentException("审批提案只能随等待状态返回");
+        }
+    }
+
+    public AgentChatResponse(String status, String threadId, String intent, Object data, List<String> messages,
+                             List<Map<String, Object>> memoryCandidates, Map<String, Object> adjustmentTarget) {
+        this(status, threadId, intent, data, messages, memoryCandidates, adjustmentTarget, null);
+    }
 }

@@ -1,7 +1,7 @@
 import logging
 from threading import RLock
 
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from pydantic import BaseModel, ConfigDict
 from app.memory.clarification import ClarificationStore
 
@@ -13,6 +13,16 @@ from app.memory.safe_checkpoint_repository import (
     SafeCheckpointRepository,
     SafeCheckpointRecord,
 )
+from dataclasses import dataclass, field
+
+from langgraph.types import Interrupt
+
+
+from app.schemas.agent_approval import (
+    ApprovalInterruptPayload,
+)
+
+from langgraph.types import Command
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +80,21 @@ def _checkpoint_values_match(expected: dict, actual: dict) -> bool:
         and _normalize_parallel_tool_messages(left)
         == _normalize_parallel_tool_messages(right)
     )
+
+@dataclass(frozen=True)
+class PausedAgentExecution:
+    """Agent 已经暂停并完成物理状态持久化。"""
+
+    thread_id: str
+
+    checkpoint_id: str
+
+    checkpoint_ns: str
+
+    interrupt_id: str
+
+    payload: ApprovalInterruptPayload
+    user_text: str = field(repr=False)
 
 # 1. 安全 Checkpoint 数据结构
 class SafeCheckpoint(BaseModel):
@@ -501,84 +526,412 @@ def prepare_safe_execution(
     return config
 
 
+def read_paused_checkpoint(
+    agent,
+    *,
+    thread_id: str,
+    checkpoint_id: str,
+    checkpoint_ns: str,
+    interrupt_id: str,
+) -> PausedAgentExecution:
+    """
+    读取指定的待审批物理 Checkpoint。
+
+    不允许回退到最新 Checkpoint。
+    """
+
+    # 1. 当前阶段只支持根 Agent 的审批
+    if checkpoint_ns != "":
+        raise RuntimeError(
+            "暂不支持子图人工审批"
+        )
+
+    if not checkpoint_id or not interrupt_id:
+        raise RuntimeError(
+            "待审批 Checkpoint 标识不完整"
+        )
+
+    # 2. 使用明确的 Checkpoint 标识
+    config = {
+        "configurable": {
+            "thread_id": thread_id,
+            "checkpoint_id": checkpoint_id,
+            "checkpoint_ns": checkpoint_ns,
+        }
+    }
+
+    # 3. 从实际 Checkpointer 读取状态
+    snapshot = agent.get_state(config)
+
+    actual = snapshot.config.get(
+        "configurable",
+        {},
+    )
+
+    # 4. 验证物理快照身份
+    if (
+        actual.get("thread_id") != thread_id
+        or actual.get("checkpoint_id") != checkpoint_id
+        or actual.get("checkpoint_ns", "") != checkpoint_ns
+    ):
+
+        raise RuntimeError(
+            "待审批 Checkpoint 身份不一致"
+        )
+
+    # 5. 必须是尚未执行完毕的状态
+    if (
+        not snapshot.values
+        or not snapshot.next
+        or len(snapshot.tasks) != 1
+    ):
+
+        raise RuntimeError(
+            "待审批 Checkpoint 状态不合法"
+        )
+
+    task = snapshot.tasks[0]
+
+    if task.error is not None:
+
+        raise RuntimeError(
+            "待审批任务存在执行异常"
+        )
+
+    # 6. 必须存在一个真实中断
+    if len(task.interrupts) != 1:
+
+        raise RuntimeError(
+            "待审批任务中断数量不合法"
+        )
+
+    saved_interrupt = task.interrupts[0]
+
+    if (
+        saved_interrupt.id != interrupt_id
+        or not isinstance(saved_interrupt.value, dict)
+    ):
+
+        raise RuntimeError(
+            "待审批中断身份不一致"
+        )
+
+    # 7. 验证中断类型
+    if (
+        saved_interrupt.value.get("kind")
+        != "MEMORY_CHANGE_APPROVAL"
+    ):
+
+        raise RuntimeError(
+            "不支持的人工审批类型"
+        )
+
+    payload = ApprovalInterruptPayload.model_validate(
+        saved_interrupt.value
+    )
+
+    # 8. 检查原始工具调用
+    messages = snapshot.values.get(
+        "messages",
+        [],
+    )
+
+    if not messages:
+
+        raise RuntimeError(
+            "待审批状态缺少原始工具消息"
+        )
+
+    last_message = messages[-1]
+
+    if (
+        not isinstance(last_message, AIMessage)
+        or len(last_message.tool_calls) != 1
+        or last_message.tool_calls[0]["id"]
+        != payload.tool_call_id
+        or last_message.tool_calls[0]["name"]
+        != "propose_memory_change"
+    ):
+
+        raise RuntimeError(
+            "待审批工具调用不一致"
+        )
+
+    user_text = next(
+        (message.content for message in reversed(messages)
+         if isinstance(message, HumanMessage) and isinstance(message.content, str) and message.content.strip()),
+        None,
+    )
+    if user_text is None or payload.evidence not in user_text:
+        raise RuntimeError("待审批状态缺少原始用户输入")
+
+    # 9. 返回已验证的暂停状态
+    return PausedAgentExecution(
+        thread_id=thread_id,
+        checkpoint_id=checkpoint_id,
+        checkpoint_ns=checkpoint_ns,
+        interrupt_id=interrupt_id,
+        payload=payload,
+        user_text=user_text,
+    )
+
+
+def find_unregistered_approval(
+    agent, *, thread_id: str, base_config: dict,
+) -> PausedAgentExecution | None:
+    """Use the physical head only to locate a single, provable approval interruption."""
+    if getattr(agent, "checkpointer", None) is None:
+        return None
+
+    snapshot = agent.get_state(build_thread_config(thread_id))
+    interruptions = [item for task in snapshot.tasks for item in task.interrupts]
+    if not interruptions:
+        return None
+    if len(interruptions) != 1:
+        raise RuntimeError("无法确认唯一的审批中断")
+
+    head = snapshot.config["configurable"]
+    paused = read_paused_checkpoint(
+        agent, thread_id=thread_id, checkpoint_id=head["checkpoint_id"],
+        checkpoint_ns=head.get("checkpoint_ns", ""), interrupt_id=interruptions[0].id,
+    )
+    base_id = base_config["configurable"].get("checkpoint_id")
+    seen = set()
+    input_count = 0
+
+    # 跟随精确的父快照，不使用按时间排序的历史来推断分支。
+    for _ in range(128):
+        locator = snapshot.config["configurable"]
+        current_id = locator.get("checkpoint_id")
+        if (not current_id or current_id in seen or locator.get("thread_id") != thread_id
+                or locator.get("checkpoint_ns", "") != ""):
+            break
+        if current_id == base_id:
+            if input_count == 1 and snapshot.values and not snapshot.tasks and not snapshot.next:
+                return paused
+            break
+        seen.add(current_id)
+        if (snapshot.metadata or {}).get("source") == "input":
+            input_count += 1
+        if snapshot.parent_config is None:
+            if base_id is None and input_count == 1:
+                return paused
+            break
+        parent = snapshot.parent_config["configurable"]
+        if not parent.get("checkpoint_id") or parent.get("thread_id") != thread_id:
+            break
+        snapshot = agent.get_state(snapshot.parent_config)
+        if snapshot.config.get("configurable", {}).get("checkpoint_id") != parent["checkpoint_id"]:
+            break
+
+    raise RuntimeError("审批中断无法追溯到当前安全执行起点")
+
+
 # 11. 提交已经确认安全的执行状态
 def invoke_checkpointed_agent(
     agent,
-    state: dict,
+    state: dict | Command,
     *,
     config: dict,
     context=None,
-) -> tuple[dict, dict]:
+    allow_interrupt: bool = False,
+) -> tuple[dict, dict] | PausedAgentExecution:
+    """
+    执行 Agent 并获取本次执行结果。
+
+    正常完成：
+        返回 result, checkpoint。
+
+    人工审批暂停：
+        返回 PausedAgentExecution。
+    """
+
+    # 1. 保留原有执行事件
+    stream_modes = [
+        "values",
+        "checkpoints",
+    ]
+
+    # 仅人工审批模式额外读取中断事件
+    if allow_interrupt:
+        stream_modes.append("updates")
 
     invoke_kwargs = {
-
         "config": config,
-
-        "stream_mode": [
-            "values",
-            "checkpoints",
-        ],
+        "stream_mode": stream_modes,
     }
 
-    # 只有存在运行上下文时才传递
+    # 2. 注入请求级上下文
     if context is not None:
 
         invoke_kwargs["context"] = context
 
+    # 3. 执行 Agent
     events = agent.invoke(
         state,
         **invoke_kwargs,
     )
+
     result = None
+
     checkpoint = None
+
+    interrupts: dict[str, Interrupt] = {}
+
+    # 4. 收集本轮执行事件
     for mode, value in events:
+
+        # 捕获 LangGraph 中断信息
+        if (
+            mode in {"values", "updates"}
+            and isinstance(value, dict)
+            and "__interrupt__" in value
+        ):
+
+            items = value["__interrupt__"]
+
+            if not isinstance(items, (list, tuple)):
+
+                raise RuntimeError(
+                    "Agent 中断事件格式不合法"
+                )
+
+            for item in items:
+
+                if (
+                    not isinstance(item, Interrupt)
+                    or not item.id
+                ):
+
+                    raise RuntimeError(
+                        "Agent 中断对象不合法"
+                    )
+
+                previous = interrupts.get(item.id)
+
+                if (
+                    previous is not None
+                    and previous.value != item.value
+                ):
+
+                    raise RuntimeError(
+                        "重复中断事件内容不一致"
+                    )
+
+                interrupts[item.id] = item
+
+            # 中断字段不参与普通 Agent 状态比较
+            value = {
+                key: item
+                for key, item in value.items()
+                if key != "__interrupt__"
+            }
+
         if mode == "values":
+
             result = value
+
         elif mode == "checkpoints":
+
             checkpoint = value
+
+    # 5. 校验本次 Checkpoint 事件
+    if not isinstance(checkpoint, dict):
+
+        raise RuntimeError(
+            "未获得本次执行的 Checkpoint"
+        )
+
+    initial = config["configurable"]
+
+    completed = checkpoint["config"]["configurable"]
+
+    if (
+        completed.get("thread_id") != initial["thread_id"]
+        or completed.get("checkpoint_ns", "")
+        != initial.get("checkpoint_ns", "")
+        or not completed.get("checkpoint_id")
+        or completed["checkpoint_id"]
+        == initial.get("checkpoint_id")
+    ):
+
+        raise RuntimeError(
+            "Checkpoint 不属于本次会话执行"
+        )
+
+    # 6. 人工审批暂停分支
+    if interrupts:
+
+        if not allow_interrupt:
+
+            raise RuntimeError(
+                "当前执行不允许人工审批中断"
+            )
+
+        if len(interrupts) != 1:
+
+            raise RuntimeError(
+                "本轮仅允许一个人工审批中断"
+            )
+
+        event = next(iter(interrupts.values()))
+
+        # 从数据库重新读取实际暂停状态
+        paused = read_paused_checkpoint(
+            agent,
+            thread_id=initial["thread_id"],
+            checkpoint_id=completed["checkpoint_id"],
+            checkpoint_ns=completed.get(
+                "checkpoint_ns",
+                "",
+            ),
+            interrupt_id=event.id,
+        )
+
+        # 中断事件与持久化内容必须一致
+        event_payload = ApprovalInterruptPayload.model_validate(
+            event.value
+        )
+
+        if event_payload != paused.payload:
+
+            raise RuntimeError(
+                "中断事件与持久化审批内容不一致"
+            )
+
+        return paused
+
+    # 7. 原有正常执行完成校验
     if (
         not isinstance(result, dict)
-        or not isinstance(checkpoint, dict)
         or checkpoint.get("next")
         or checkpoint.get("tasks")
         or not checkpoint.get("values")
     ):
-        logger.warning(
-            "Checkpoint 执行事件校验失败：thread=%s result_dict=%s checkpoint_dict=%s "
-            "has_next=%s has_tasks=%s has_values=%s",
-            config["configurable"]["thread_id"][:8],
-            isinstance(result, dict),
-            isinstance(checkpoint, dict),
-            bool(checkpoint.get("next")) if isinstance(checkpoint, dict) else None,
-            bool(checkpoint.get("tasks")) if isinstance(checkpoint, dict) else None,
-            bool(checkpoint.get("values")) if isinstance(checkpoint, dict) else None,
+
+        raise RuntimeError(
+            "未获得本次完整执行的 Checkpoint"
         )
-        raise RuntimeError("未获得本次完整执行的 Checkpoint")
-    if any(checkpoint["values"].get(key) != value for key, value in result.items()):
-        logger.warning(
-            "Checkpoint 执行事件校验失败：thread=%s result_values_match=False",
-            config["configurable"]["thread_id"][:8],
-        )
-        raise RuntimeError("未获得本次完整执行的 Checkpoint")
-    initial = config["configurable"]
-    completed = checkpoint["config"]["configurable"]
-    if (
-        completed.get("thread_id") != initial["thread_id"]
-        or completed.get("checkpoint_ns", "") != initial.get("checkpoint_ns", "")
-        or not completed.get("checkpoint_id")
-        or completed["checkpoint_id"] == initial.get("checkpoint_id")
+
+    if any(
+        checkpoint["values"].get(key) != value
+        for key, value in result.items()
     ):
-        raise RuntimeError("Checkpoint 不属于本次会话执行")
+
+        raise RuntimeError(
+            "Checkpoint 与执行结果不一致"
+        )
+
+    # 8. 正常执行结果
     return result, checkpoint
 
 
-def commit_agent_checkpoint(
+def validate_completed_checkpoint(
     agent,
     thread_id: str,
     *,
     checkpoint: dict,
-    registry: SafeCheckpointRegistry | None = None,
-) -> SafeCheckpoint:
+) -> SafeCheckpointRecord:
     """
     提交 Agent 本轮已经完成的状态。
 
@@ -589,10 +942,6 @@ def commit_agent_checkpoint(
     3. Runtime 已获取有效回复。
     4. 当前会话执行锁仍然被持有。
     """
-
-    if registry is None:
-
-        registry = safe_checkpoint_registry
 
     config = build_thread_config(
         thread_id
@@ -659,14 +1008,35 @@ def commit_agent_checkpoint(
         )
 
     # 更新最后一个安全状态指针
-    return registry.commit(
-
+    return SafeCheckpointRecord(
         thread_id=thread_id,
-
         checkpoint_id=checkpoint_id,
-
         checkpoint_ns=configurable.get(
             "checkpoint_ns",
             "",
         ),
+    )
+
+
+def commit_agent_checkpoint(
+    agent,
+    thread_id: str,
+    *,
+    checkpoint: dict,
+    registry: SafeCheckpointRegistry | None = None,
+) -> SafeCheckpoint:
+
+    if registry is None:
+        registry = safe_checkpoint_registry
+
+    record = validate_completed_checkpoint(
+        agent,
+        thread_id,
+        checkpoint=checkpoint,
+    )
+
+    return registry.commit(
+        thread_id=record.thread_id,
+        checkpoint_id=record.checkpoint_id,
+        checkpoint_ns=record.checkpoint_ns,
     )

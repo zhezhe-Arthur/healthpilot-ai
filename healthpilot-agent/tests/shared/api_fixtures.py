@@ -85,12 +85,15 @@ def lifespan_resources(monkeypatch):
     safe_factory = Mock(return_value=state_repository)
     owner_factory = Mock(return_value=owner_repository)
     agent_factory = Mock(wraps=main.create_health_agent)
+    pending_factory = Mock()
+    pending_factory.return_value.get.return_value = None
     monkeypatch.setattr(main, "SafeCheckpointRepository", safe_factory)
     monkeypatch.setattr(main, "ThreadOwnershipRepository", owner_factory)
     monkeypatch.setattr(main, "create_health_agent", agent_factory)
+    monkeypatch.setattr(main, "PendingInterruptRepository", pending_factory)
     return SimpleNamespace(events=events, engine=engine, environment=environment,
                            safe_factory=safe_factory, owner_factory=owner_factory,
-                           agent_factory=agent_factory)
+                           agent_factory=agent_factory, pending_factory=pending_factory)
 
 
 @pytest.fixture

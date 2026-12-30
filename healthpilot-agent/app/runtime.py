@@ -75,6 +75,37 @@ from app.memory.clarification import PendingClarification
 
 from app.services.out_of_scope import generate_out_of_scope_answer
 
+from threading import Event
+
+from langgraph.types import Command
+
+from app.schemas.agent_approval import (
+    AgentApprovalRequest,
+    AgentResumeRequest,
+    AgentResumeResponse,
+    AgentResumeAckRequest,
+    ApprovalInterruptPayload,
+)
+
+from app.schemas.chat import ChatResponse
+
+from app.runtime_context import (
+    MemoryApprovalResumeContext,
+)
+
+from app.memory.pending_interrupt_repository import (
+    InterruptStatus,
+    PendingInterruptRecord,
+    PendingInterruptRepository,
+    PendingInterruptStorageError,
+)
+
+from app.memory.safe_checkpoint import (
+    PausedAgentExecution,
+    find_unregistered_approval,
+    read_paused_checkpoint,
+    validate_completed_checkpoint,
+)
 
 from app.memory.safe_checkpoint import (
     SafeCheckpointRegistry,
@@ -108,6 +139,9 @@ def _intent_history_scope():
     finally:
         _request_history.reset(token)
 
+class ApprovalResumeConflict(RuntimeError):
+    """审批状态或会话状态与恢复请求不一致。"""
+    pass
 
 @dataclass
 class RuntimeResult:
@@ -135,6 +169,12 @@ class RuntimeResult:
     # 当前健康咨询会话标识,其他业务暂时不使用该字段
     thread_id: str | None = None
 
+    # 待人工审批的业务申请
+    approval_request: AgentApprovalRequest | None = field(
+        default=None,
+        repr=False,
+    )
+
 
 def review(reason: str) -> RuntimeResult:
     """构造需要进一步处理的结果。"""
@@ -144,6 +184,21 @@ def review(reason: str) -> RuntimeResult:
         messages=[reason],
     )
 
+def waiting_approval(
+    thread_id: str,
+    payload: ApprovalInterruptPayload,
+) -> RuntimeResult:
+    """构造等待用户确认的 Runtime 结果。"""
+
+    return RuntimeResult(
+        status="WAITING_APPROVAL",
+        data=None,
+        messages=[
+            "请确认是否保存本次长期记忆修改。"
+        ],
+        thread_id=thread_id,
+        approval_request=payload.approval_request,
+    )
 
 def handle_safety_exception(
     exc: SafetyGuardException,
@@ -371,6 +426,8 @@ def run_health_chat(
     thread_id: str | None = None,
     registry: SafeCheckpointRegistry | None = None,
     environment_context: EnvironmentToolContext | None = None,
+    pending_repository: PendingInterruptRepository | None = None,
+    user_id: int | None = None,
 ) -> RuntimeResult:
     """
     Health Agent 自然对话入口。
@@ -423,6 +480,27 @@ def run_health_chat(
         )
         # 3. 进入会话级临界区
         with session_lock:
+            # 检查当前会话是否正在等待人工审批
+            stage = "check_pending_approval"
+
+            if pending_repository is not None:
+
+                if user_id is None:
+                    raise RuntimeError(
+                        "人工审批缺少可信用户身份"
+                    )
+
+                pending_result = load_pending_approval_result(
+                    agent,
+                    thread_id=thread_id,
+                    user_id=user_id,
+                    registry=registry,
+                    pending_repository=pending_repository,
+                    user_text=user_text,
+                )
+
+                if pending_result is not None:
+                    return pending_result
             # 直接咨询也必须先审查当前输入，再审查安全历史与当前输入的组合。
             stage = "require_input_pass"
             if _approved_input.get() != user_text:
@@ -444,16 +522,66 @@ def run_health_chat(
             # 保留原有 SafetyMiddleware
             # 安全审查失败时会抛出异常
             stage = "invoke_checkpointed_agent"
+
+            invoke_options = {}
+
+            # 仅在具备可信审批持久化能力时允许中断
+            if pending_repository is not None:
+
+                invoke_options["allow_interrupt"] = True
+
+                if environment_context is not None:
+                    environment_context = replace(
+                        environment_context,
+                        memory_approval_user_text=user_text,
+                        memory_approval_resume=None,
+                    )
+
             with _approved_input_scope(user_text):
 
-                result, checkpoint = invoke_checkpointed_agent(
+                execution = invoke_checkpointed_agent(
                     agent,
-                    {"messages": [message.model_dump() for message in pending] + [
-                        {"role": "user", "content": user_text},
-                    ]},
+                    {
+                        "messages": [
+                                        message.model_dump()
+                                        for message in pending
+                                    ] + [
+                                        {
+                                            "role": "user",
+                                            "content": user_text,
+                                        },
+                                    ],
+                    },
                     config=config,
                     context=environment_context,
+                    **invoke_options,
                 )
+
+            # 人工审批暂停
+            if isinstance(
+                    execution,
+                    PausedAgentExecution,
+            ):
+
+                stage = "persist_waiting_approval"
+
+                if (
+                        pending_repository is None
+                        or user_id is None
+                ):
+                    raise RuntimeError(
+                        "无法持久化人工审批状态"
+                    )
+
+                return persist_waiting_approval(
+                    execution,
+                    base_config=config,
+                    user_id=user_id,
+                    pending_repository=pending_repository,
+                )
+
+            # 普通 Agent 完成执行
+            result, checkpoint = execution
 
             # 5. 提取当前轮次有效回复
 
@@ -492,6 +620,8 @@ def run_health_chat(
 
     # 7. 安全异常处理
 
+    except (ApprovalResumeConflict, PendingInterruptStorageError):
+        raise
     except SafetyGuardException as exc:
 
         # 保留之前的安全 Checkpoint
@@ -1017,6 +1147,7 @@ def run_request(
     weekly_plan_agent=None,
     registry: SafeCheckpointRegistry | None = None,
     business_context: BusinessRequestContext | None = None,
+    pending_repository: PendingInterruptRepository | None = None,
 ) -> RuntimeResult:
     """串行处理同一会话：安全历史、分类、路由、执行和安全指针提交。"""
     has_thread = thread_id is not None
@@ -1042,7 +1173,10 @@ def run_request(
                     else safe_checkpoint_registry
                 ),
                 business_context=business_context,
+                pending_repository=pending_repository,
             )
+    except (ApprovalResumeConflict, PendingInterruptStorageError):
+        raise
     except SafetyGuardException as exc:
         result = handle_safety_exception(exc)
     except SafetyServiceException as exc:
@@ -1063,6 +1197,7 @@ def _run_request_locked(
     health_agent=None,
     weekly_plan_agent=None,
     business_context: BusinessRequestContext | None = None,
+    pending_repository: PendingInterruptRepository | None = None,
 ) -> RuntimeResult:
     """
     HealthPilot AI 统一业务入口。
@@ -1097,6 +1232,26 @@ def _run_request_locked(
         return review(
             "请适当缩短输入内容后重新发送。"
         )
+
+    # 待审批会话不允许进入新的业务路由
+    if pending_repository is not None:
+
+        if business_context is None:
+            return review(
+                "缺少可信的业务认证上下文。"
+            )
+
+        pending_result = load_pending_approval_result(
+            health_agent,
+            thread_id=thread_id,
+            user_id=business_context.user_id,
+            registry=registry,
+            pending_repository=pending_repository,
+            user_text=user_text,
+        )
+
+        if pending_result is not None:
+            return pending_result
 
     # 2. 入口输入安全审查
 
@@ -1178,12 +1333,13 @@ def _run_request_locked(
 
     # 4. 健康咨询业务
 
-    if target == RouteTarget.HEALTH_AGENT:
+    if target == RouteTarget.HEALTH_AGENT or (
+        target == RouteTarget.UPDATE_HEALTH_INFO and pending_repository is not None
+    ):
 
         # 当前用户文本已经通过安全审查
         # 仅在此次执行范围内允许复用
         with _approved_input_scope(user_text):
-
             result = run_health_chat(
                 user_text,
                 agent=health_agent,
@@ -1191,6 +1347,16 @@ def _run_request_locked(
                 registry=registry,
                 environment_context=(
                     business_context.make_environment_context()
+                    if business_context is not None
+                    else None
+                ),
+
+                # 新增：待审批 Repository
+                pending_repository=pending_repository,
+
+                # 新增：可信用户身份
+                user_id=(
+                    business_context.user_id
                     if business_context is not None
                     else None
                 ),
@@ -1363,3 +1529,464 @@ def _run_request_locked(
         ],
         route=route,
     )
+
+def persist_waiting_approval(
+    paused: PausedAgentExecution,
+    *,
+    base_config: dict,
+    user_id: int,
+    pending_repository: PendingInterruptRepository,
+) -> RuntimeResult:
+    """
+    持久化本轮人工审批状态。
+
+    调用方必须持有会话执行锁。
+    """
+
+    # 1. 获取本轮运行起点
+    base = base_config["configurable"]
+
+    base_checkpoint_id = base.get(
+        "checkpoint_id"
+    )
+
+    base_checkpoint_ns = base.get("checkpoint_ns", "")
+
+    # 2. 构造待审批数据库记录
+    record = PendingInterruptRecord(
+        thread_id=paused.thread_id,
+
+        proposal_id=(
+            paused.payload.approval_request.proposal_id
+        ),
+
+        interrupt_id=paused.interrupt_id,
+
+        checkpoint_id=paused.checkpoint_id,
+
+        checkpoint_ns=paused.checkpoint_ns,
+
+        base_checkpoint_id=base_checkpoint_id,
+
+        base_checkpoint_ns=base_checkpoint_ns,
+
+        proposal_payload=paused.payload.model_dump(
+            mode="json",
+            by_alias=True,
+        ),
+
+        status=InterruptStatus.WAITING_DECISION,
+    )
+
+    # 3. 先完成数据库持久化
+    pending_repository.save_waiting(
+        record=record,
+        user_id=user_id,
+    )
+
+    # 4. 持久化成功后才能向上层返回审批申请
+    return waiting_approval(
+        paused.thread_id,
+        paused.payload,
+    )
+
+def load_pending_approval_result(
+    agent,
+    *,
+    thread_id: str,
+    user_id: int,
+    registry: SafeCheckpointRegistry,
+    pending_repository: PendingInterruptRepository,
+    user_text: str,
+) -> RuntimeResult | None:
+    """
+    检查当前会话是否存在未处理的人工审批。
+
+    不执行模型，不生成新的审批申请。
+    """
+
+    # 1. 读取待审批记录
+    record = pending_repository.get(
+        thread_id=thread_id,
+        user_id=user_id,
+    )
+
+    if record is None:
+        base_config = registry.build_safe_config(thread_id) or build_thread_config(thread_id)
+        try:
+            paused = find_unregistered_approval(agent, thread_id=thread_id, base_config=base_config)
+        except Exception as exc:
+            raise PendingInterruptStorageError("无法核对未登记的审批状态") from exc
+        if paused is None:
+            return None
+        if paused.user_text != user_text:
+            raise ApprovalResumeConflict("请使用发起审批时的原始消息重试")
+
+        try:
+            require_input_pass(user_text)
+            if registry.exists(thread_id) or _clarification_history(thread_id, registry):
+                _load_intent_history(user_text, thread_id, agent=agent, registry=registry)
+            memory = paused.payload.approval_request.memory_change.memory
+            require_output_pass(user_text, memory.model_dump_json(by_alias=True))
+        except (SafetyGuardException, SafetyServiceException) as exc:
+            raise PendingInterruptStorageError("未登记的审批暂未通过重新审查") from exc
+        return persist_waiting_approval(
+            paused, base_config=base_config, user_id=user_id, pending_repository=pending_repository,
+        )
+
+    # 2. 正在恢复或者等待恢复确认
+    if record.status != InterruptStatus.WAITING_DECISION:
+
+        raise ApprovalResumeConflict("当前会话正在处理审批结果")
+
+    # 3. 检查暂停前的安全执行起点
+    current_safe = registry.get(thread_id)
+
+    if current_safe is None:
+
+        if record.base_checkpoint_id is not None:
+
+            raise RuntimeError(
+                "待审批状态缺少原安全 Checkpoint"
+            )
+
+    else:
+
+        if (
+            current_safe.checkpoint_id
+            != record.base_checkpoint_id
+            or current_safe.checkpoint_ns
+            != record.base_checkpoint_ns
+        ):
+
+            raise RuntimeError(
+                "待审批会话的安全指针发生变化"
+            )
+
+    # 4. 重新读取实际物理状态
+    paused = read_paused_checkpoint(
+        agent,
+        thread_id=thread_id,
+        checkpoint_id=record.checkpoint_id,
+        checkpoint_ns=record.checkpoint_ns,
+        interrupt_id=record.interrupt_id,
+    )
+    if paused.user_text != user_text:
+        raise ApprovalResumeConflict("请先处理当前会话的审批")
+
+    # 5. 检查数据库审批内容
+    stored_payload = ApprovalInterruptPayload.model_validate(
+        record.proposal_payload
+    )
+
+    if (
+        stored_payload != paused.payload
+        or record.proposal_id
+        != paused.payload.approval_request.proposal_id
+    ):
+
+        raise RuntimeError(
+            "待审批记录与 Checkpoint 内容不一致"
+        )
+
+    # 6. 返回原有审批申请
+    return waiting_approval(
+        thread_id,
+        paused.payload,
+    )
+
+def build_resume_response(
+    request: AgentResumeRequest,
+    response: ChatResponse,
+) -> AgentResumeResponse:
+
+    return AgentResumeResponse.model_validate({
+        "proposalId": request.proposal_id,
+        "decisionId": request.decision_id,
+        "decisionVersion": request.decision_version,
+        "response": response.model_dump(mode="json"),
+    })
+
+def resume_memory_approval(
+    request: AgentResumeRequest,
+    *,
+    user_id: int,
+    agent,
+    registry: SafeCheckpointRegistry,
+    pending_repository: PendingInterruptRepository,
+    business_context: BusinessRequestContext,
+) -> AgentResumeResponse:
+
+    thread_id = request.thread_id
+    decision_id = int(request.decision_id)
+
+    decision_result = request.to_decision_result()
+    if business_context.user_id != user_id:
+        raise ApprovalResumeConflict("审批恢复身份不匹配")
+
+    # 1. 同一会话内串行执行
+    with get_session_lock(thread_id):
+
+        record = pending_repository.get(
+            thread_id=thread_id,
+            user_id=user_id,
+        )
+
+        if record is None:
+            raise ApprovalResumeConflict(
+                "不存在待恢复的审批"
+            )
+
+        if record.proposal_id != request.proposal_id:
+            raise ApprovalResumeConflict(
+                "审批申请不匹配"
+            )
+
+        # 2. 已完成时直接返回持久化结果
+        if record.status == "COMPLETED":
+
+            if (
+                record.decision_id != decision_id
+                or record.decision_version
+                != request.decision_version
+                or record.decision_result != decision_result
+            ):
+                raise ApprovalResumeConflict(
+                    "审批结果不一致"
+                )
+
+            safe = registry.get(thread_id)
+
+            if (
+                safe is None
+                or safe.checkpoint_id
+                != record.completed_checkpoint_id
+            ):
+                raise ApprovalResumeConflict(
+                    "已完成审批的安全指针不一致"
+                )
+
+            response = ChatResponse.model_validate(
+                record.resume_response
+            )
+
+            return build_resume_response(
+                request,
+                response,
+            )
+
+        # 3. 验证恢复前的安全指针
+        safe = registry.get(thread_id)
+
+        actual_base_id = (
+            safe.checkpoint_id if safe else None
+        )
+
+        actual_base_ns = (
+            safe.checkpoint_ns if safe else ""
+        )
+
+        if (
+            actual_base_id != record.base_checkpoint_id
+            or actual_base_ns
+            != (record.base_checkpoint_ns or "")
+        ):
+            raise ApprovalResumeConflict(
+                "审批期间安全状态发生变化"
+            )
+
+        # 4. 读取原始中断快照
+        paused = read_paused_checkpoint(
+            agent,
+            thread_id=thread_id,
+            checkpoint_id=record.checkpoint_id,
+            checkpoint_ns=record.checkpoint_ns,
+            interrupt_id=record.interrupt_id,
+        )
+
+        payload = ApprovalInterruptPayload.model_validate(
+            paused.payload
+        )
+
+        stored_payload = (
+            ApprovalInterruptPayload.model_validate(
+                record.proposal_payload
+            )
+        )
+
+        if payload != stored_payload:
+            raise ApprovalResumeConflict(
+                "中断内容与待审批记录不一致"
+            )
+
+        if (
+            payload.approval_request.proposal_id
+            != request.proposal_id
+        ):
+            raise ApprovalResumeConflict(
+                "中断审批标识不匹配"
+            )
+
+        target = payload.approval_request.memory_change
+        reference = request.result_reference
+        if reference is not None and (
+            (target.target_id is None and reference.version != 0)
+            or (
+                target.target_id is not None
+                and (reference.memory_id != target.target_id
+                     or reference.version != target.target_version + 1)
+            )
+        ):
+            raise ApprovalResumeConflict("记忆执行结果与审批目标不匹配")
+
+        # 5. 构建精确的恢复配置
+        config = {
+            "configurable": {
+                "thread_id": thread_id,
+                "checkpoint_id": record.checkpoint_id,
+                "checkpoint_ns": record.checkpoint_ns,
+            }
+        }
+
+        user_text = paused.user_text
+
+        # 6. 持久化可信审批结果
+        pending_repository.begin_resume(
+            thread_id=thread_id,
+            user_id=user_id,
+            proposal_id=request.proposal_id,
+            decision_id=decision_id,
+            decision_version=request.decision_version,
+            decision_result=decision_result,
+        )
+
+        # 7. 构造本次恢复执行上下文
+        resume_context = MemoryApprovalResumeContext(
+            payload=payload,
+            decision=request,
+            delivered=Event(),
+        )
+
+        environment_context = replace(
+            business_context.make_environment_context(),
+            memory_approval_user_text=user_text,
+            memory_approval_resume=resume_context,
+        )
+
+        # 8. 审查原始输入并恢复 Agent
+        require_input_pass(user_text)
+
+        with _approved_input_scope(user_text):
+
+            result, checkpoint = invoke_checkpointed_agent(
+                agent,
+
+                Command(
+                    resume={
+                        record.interrupt_id:
+                            request.model_dump(
+                                mode="json",
+                                by_alias=True,
+                            )
+                    }
+                ),
+
+                config=config,
+                context=environment_context,
+                allow_interrupt=False,
+            )
+
+        # 9. 确认审批结果确实交付给中间件
+        if not resume_context.delivered.is_set():
+            raise ApprovalResumeConflict(
+                "Agent 未确认接收审批结果"
+            )
+
+        # 10. 提取最终回复
+        answer = extract_final_answer(result)
+
+        if not answer:
+            raise ApprovalResumeConflict(
+                "没有获得有效的审批恢复回复"
+            )
+
+        # 恢复后的最终输出必须重新通过安全审查
+        require_output_pass(user_text, answer)
+
+        # 11. 验证本次恢复产生的安全快照
+        completed_checkpoint = validate_completed_checkpoint(
+            agent,
+            thread_id,
+            checkpoint=checkpoint,
+        )
+
+        # 12. 构造最终响应
+        response = ChatResponse(
+            status="READY",
+            thread_id=thread_id,
+            intent="HEALTH_CHAT",
+            data=answer,
+            messages=[],
+            memory_candidates=[],
+            adjustment_target=None,
+        )
+
+        resume_response = build_resume_response(
+            request,
+            response,
+        )
+
+        # 13. 原子提交安全指针和恢复结果
+        pending_repository.complete_resume(
+            thread_id=thread_id,
+            user_id=user_id,
+            proposal_id=request.proposal_id,
+            decision_id=decision_id,
+            decision_version=request.decision_version,
+            completed_checkpoint=completed_checkpoint,
+            resume_response=response.model_dump(mode="json"),
+        )
+
+        return resume_response
+
+def acknowledge_memory_approval(
+    request: AgentResumeAckRequest,
+    *,
+    user_id: int,
+    pending_repository: PendingInterruptRepository,
+) -> None:
+
+    with get_session_lock(request.thread_id):
+
+        record = pending_repository.get(
+            thread_id=request.thread_id,
+            user_id=user_id,
+        )
+
+        # 已经清理，允许重复 ACK
+        if record is None:
+            return
+
+        if (
+            record.status != "COMPLETED"
+            or record.proposal_id != request.proposal_id
+            or record.decision_id != int(request.decision_id)
+            or record.decision_version
+                != request.decision_version
+        ):
+            raise ApprovalResumeConflict(
+                "审批确认状态不匹配"
+            )
+
+        deleted = pending_repository.acknowledge_completion(
+            thread_id=request.thread_id,
+            user_id=user_id,
+            proposal_id=request.proposal_id,
+            decision_id=int(request.decision_id),
+            decision_version=request.decision_version,
+        )
+
+        if not deleted:
+            raise ApprovalResumeConflict(
+                "审批确认失败"
+            )

@@ -7,6 +7,7 @@ import com.healthpilot.server.agent.entity.AgentConversation;
 import com.healthpilot.server.agent.enums.ConversationStatus;
 import com.healthpilot.server.agent.enums.MessageRole;
 import com.healthpilot.server.agent.repository.AgentConversationRepository;
+import com.healthpilot.server.agent.repository.AgentDecisionResumptionRepository;
 import com.healthpilot.server.agent.repository.AgentMessageRepository;
 
 import org.springframework.data.domain.PageRequest;
@@ -39,15 +40,18 @@ public class ConversationService {
     // 2. 注入 Repository
     private final AgentConversationRepository conversationRepository;
     private final AgentMessageRepository messageRepository;
+    private final AgentDecisionResumptionRepository resumptions;
 
 
     public ConversationService(
             AgentConversationRepository conversationRepository,
-            AgentMessageRepository messageRepository
+            AgentMessageRepository messageRepository,
+            AgentDecisionResumptionRepository resumptions
     ) {
 
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
+        this.resumptions = resumptions;
     }
 
 
@@ -277,6 +281,9 @@ public class ConversationService {
                         )
                         .orElseThrow(this::conversationNotFound);
 
+        if (resumptions.existsActiveByConversationId(conversation.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "当前会话有尚未完成的审批");
+        }
         conversation.markDeleted();
     }
 

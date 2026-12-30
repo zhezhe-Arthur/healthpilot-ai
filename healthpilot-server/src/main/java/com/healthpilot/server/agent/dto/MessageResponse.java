@@ -106,6 +106,10 @@ public record MessageResponse(
 
             visibleDecisions = decisions;
         }
+        if (message.getRole() == MessageRole.ASSISTANT
+                && "WAITING_APPROVAL".equals(message.getResponseStatus())) {
+            visibleDecisions = decisions;
+        }
 
 
         return new MessageResponse(

@@ -166,6 +166,21 @@ def require_thread_owner(
 
 
 # 7. 统一会话授权入口
+def resolve_reserved_thread(
+    *, user_id: int, thread_id: str, repository: ThreadOwnershipRepository,
+) -> str:
+    """Claim the Java-reserved UUID once; retries must pass the same owner check."""
+    validate_user_id(user_id)
+    thread_id = validate_thread_id(thread_id)
+    try:
+        created = repository.create(thread_id=thread_id, user_id=user_id)
+    except ThreadOwnershipStorageError as exc:
+        raise ThreadOwnershipUnavailableError("会话归属服务暂时不可用") from exc
+    if not created:
+        require_thread_owner(user_id=user_id, thread_id=thread_id, repository=repository)
+    return thread_id
+
+
 def resolve_owned_thread(
     user_id: int,
     thread_id: str | None,

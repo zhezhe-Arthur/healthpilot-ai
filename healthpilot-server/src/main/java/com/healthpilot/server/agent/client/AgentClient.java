@@ -20,7 +20,9 @@ import org.springframework.web.client.ResourceAccessException;
 import com.healthpilot.server.auth.security.service.DelegationJwtService;
 
 import java.util.Set;
-
+import com.healthpilot.server.agent.dto.AgentResumeRequest;
+import com.healthpilot.server.agent.dto.AgentResumeResponse;
+import com.healthpilot.server.agent.dto.AgentResumeAckRequest;
 
 
 /**
@@ -30,7 +32,7 @@ import java.util.Set;
 public class AgentClient {
 
     private static final Set<String> VALID_STATUS =
-            Set.of("READY", "REVIEW", "REJECT");
+            Set.of("READY", "REVIEW", "REJECT", "WAITING_APPROVAL");
 
     private final RestClient restClient;
 
@@ -65,7 +67,15 @@ public class AgentClient {
             String message,
             String threadId
     ) {
+        return sendChat(userId, sessionId, message, threadId, null);
+    }
 
+    public AgentChatResponse chatFirstTurn(Long userId, String sessionId, String message, String reservedThreadId) {
+        return sendChat(userId, sessionId, message, null, reservedThreadId);
+    }
+
+    private AgentChatResponse sendChat(Long userId, String sessionId, String message,
+                                      String threadId, String reservedThreadId) {
         // 1. 基础参数校验
         if (userId == null || userId <= 0) {
 
@@ -108,7 +118,8 @@ public class AgentClient {
         AgentChatRequest request =
                 new AgentChatRequest(
                         message,
-                        threadId
+                        threadId,
+                        reservedThreadId
                 );
 
         // 3. 每次请求独立签发绑定登录会话的委托凭证和外层服务JWT
@@ -177,8 +188,9 @@ public class AgentClient {
             }
 
             // 已有会话不允许被远程服务意外替换
-            if (threadId != null
-                    && !threadId.equals(
+            String expectedThreadId = threadId != null ? threadId : reservedThreadId;
+            if (expectedThreadId != null
+                    && !expectedThreadId.equals(
                     response.thread_id()
             )) {
 
@@ -246,6 +258,7 @@ public class AgentClient {
             case 401 -> "AGENT_AUTH_FAILED";
 
             case 403 -> "AGENT_ACCESS_DENIED";
+            case 409 -> "AGENT_APPROVAL_CONFLICT";
 
             case 422 -> "AGENT_INVALID_REQUEST";
 
@@ -263,5 +276,114 @@ public class AgentClient {
                 retryAfter,
                 ex
         );
+    }
+
+    public AgentResumeResponse resume(
+            Long userId,
+            String sessionId,
+            AgentResumeRequest request
+    ) {
+
+        String delegationToken =
+                delegationJwtService.issueForChat(
+                        userId,
+                        sessionId
+                );
+
+        String token = serviceJwtIssuer.issue(
+                userId,
+                delegationToken
+        );
+
+        try {
+
+            AgentResumeResponse response = restClient
+                    .post()
+                    .uri("/api/v1/agent/resume")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .headers(headers ->
+                            headers.setBearerAuth(token))
+                    .body(request)
+                    .retrieve()
+                    .body(AgentResumeResponse.class);
+
+            if (response == null) {
+                throw new AgentClientException(
+                        null,
+                        "AGENT_INVALID_RESPONSE",
+                        "Agent恢复响应为空",
+                        null,
+                        null
+                );
+            }
+
+            return response;
+
+        } catch (RestClientResponseException ex) {
+
+            throw translateHttpException(ex);
+
+        } catch (ResourceAccessException ex) {
+
+            throw new AgentClientException(
+                    null, "AGENT_NETWORK_ERROR", "Agent网络通信失败", null, ex
+            );
+
+        } catch (RestClientException ex) {
+
+            throw new AgentClientException(
+                    null,
+                    "AGENT_RESUME_ERROR",
+                    "Agent审批恢复失败",
+                    null,
+                    ex
+            );
+        }
+    }
+
+    public void acknowledgeResume(
+            Long userId,
+            String sessionId,
+            AgentResumeAckRequest request
+    ) {
+
+        String delegationToken =
+                delegationJwtService.issueForChat(
+                        userId,
+                        sessionId
+                );
+
+        String token = serviceJwtIssuer.issue(
+                userId,
+                delegationToken
+        );
+
+        try {
+
+            restClient
+                    .post()
+                    .uri("/api/v1/agent/resume/ack")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .headers(headers ->
+                            headers.setBearerAuth(token))
+                    .body(request)
+                    .retrieve()
+                    .toBodilessEntity();
+
+        } catch (RestClientResponseException ex) {
+
+            throw translateHttpException(ex);
+
+        } catch (RestClientException ex) {
+
+            throw new AgentClientException(
+                    null,
+                    "AGENT_RESUME_ACK_ERROR",
+                    "Agent恢复确认失败",
+                    null,
+                    ex
+            );
+        }
     }
 }

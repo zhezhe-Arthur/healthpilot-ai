@@ -2,8 +2,18 @@ package com.healthpilot.server.agent;
 
 import com.healthpilot.server.agent.client.AgentClient;
 import com.healthpilot.server.agent.dto.ChatRequest;
+import com.healthpilot.server.agent.dto.AgentResumeAckRequest;
+import com.healthpilot.server.agent.dto.AgentResumeRequest;
+import com.healthpilot.server.agent.entity.AgentMessage;
+import com.healthpilot.server.agent.repository.AgentMessageRepository;
+import com.healthpilot.server.agent.repository.AgentFirstTurnRepository;
 import com.healthpilot.server.agent.exception.AgentClientException;
+import com.healthpilot.server.agent.service.AgentMemoryApprovalService;
+import com.healthpilot.server.agent.service.AgentResumeService;
+import com.healthpilot.server.agent.service.AgentResumeTransactionService;
 import com.healthpilot.server.agent.service.AgentService;
+import com.healthpilot.server.decision.enums.DecisionStatus;
+import com.healthpilot.server.decision.enums.DecisionType;
 
 import com.healthpilot.server.auth.security.service.ServiceJwtIssuer;
 import com.healthpilot.server.auth.security.service.DelegationJwtService;
@@ -33,6 +43,8 @@ import java.security.KeyPairGenerator;
 import java.security.interfaces.RSAPublicKey;
 
 import java.util.Base64;
+import java.util.List;
+import java.util.Optional;
 
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -45,6 +57,11 @@ import com.healthpilot.server.agent.service.MessageService;
 import com.healthpilot.server.agent.service.AgentHistoryMapper;
 
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 
 /**
  * 真实HTTP通信及JWT认证边界测试。
@@ -52,6 +69,64 @@ import static org.mockito.Mockito.mock;
  * 不访问实际Python服务、MySQL或模型。
  */
 class AgentHttpBoundaryTest {
+
+    @Test
+    void resumeUsesCommittedMessageWhenConcurrentAckAlreadyClearedPythonState() {
+        var upstream = mock(AgentClient.class);
+        var transactions = mock(AgentResumeTransactionService.class);
+        var messages = mock(AgentMessageRepository.class);
+        String thread = "11111111-1111-4111-8111-111111111111";
+        String proposal = "33333333-3333-4333-8333-333333333333";
+        var request = new AgentResumeRequest(
+                thread, proposal, "42", 1L, DecisionType.MEMORY_CHANGE,
+                DecisionStatus.REJECTED, null, "2026-12-29T00:00:00Z");
+        when(transactions.prepare(7L, 42L))
+                .thenReturn(Optional.of(new AgentResumeTransactionService.ResumeWork(request, 2L, null)))
+                .thenReturn(Optional.of(new AgentResumeTransactionService.ResumeWork(request, 2L, 99L)));
+        when(upstream.resume(7L, SESSION_ID, request)).thenThrow(
+                new AgentClientException(409, "AGENT_APPROVAL_CONFLICT", "审批已清理", null, null));
+        var committed = mock(AgentMessage.class);
+        when(committed.getId()).thenReturn(99L);
+        when(committed.getContent()).thenReturn("已完成。");
+        when(messages.findById(99L)).thenReturn(Optional.of(committed));
+        var service = new AgentResumeService(upstream, transactions, messages);
+        assertEquals("99", service.resumeIfPending(7L, SESSION_ID, 42L).orElseThrow().id());
+        verify(upstream).acknowledgeResume(7L, SESSION_ID, new AgentResumeAckRequest(thread, proposal, "42", 1L));
+        verify(transactions, never()).complete(anyLong(), anyLong(), any(), any());
+    }
+
+    @Test
+    void approvalWireContractCarriesProposalAndFreshCredentialsForResumeAndAck() {
+        String thread = "11111111-1111-4111-8111-111111111111";
+        String proposal = "33333333-3333-4333-8333-333333333333";
+        body = """
+                {"status":"WAITING_APPROVAL","thread_id":"%s","intent":"HEALTH_CHAT","data":null,
+                 "messages":[],"memory_candidates":[],"adjustment_target":null,
+                 "approval_request":{"proposalId":"%s","decisionType":"MEMORY_CHANGE",
+                   "memoryChange":{"targetId":null,"targetVersion":null,
+                     "memory":{"category":"PREFERENCE","memoryKey":"sleep.preference",
+                               "content":"合成偏好","source":"USER_STATEMENT","observedDate":null}}}}
+                """.formatted(thread, proposal);
+        var waiting = client.chatFirstTurn(10086L, SESSION_ID, "合成偏好", thread);
+        assertEquals(proposal, waiting.approval_request().proposalId());
+        body = """
+                {"proposalId":"%s","decisionId":"42","decisionVersion":1,
+                 "response":{"status":"READY","thread_id":"%s","intent":"HEALTH_CHAT","data":"已处理",
+                             "messages":[],"memory_candidates":[],"adjustment_target":null}}
+                """.formatted(proposal, thread);
+        var request = new AgentResumeRequest(
+                thread, proposal, "42", 1L, DecisionType.MEMORY_CHANGE,
+                DecisionStatus.REJECTED, null, "2026-12-29T00:00:00Z");
+        var result = client.resume(10086L, SESSION_ID, request);
+        assertEquals("已处理", result.response().data());
+        client.acknowledgeResume(10086L, SESSION_ID,
+                new AgentResumeAckRequest(thread, proposal, "42", 1L));
+        assertEquals(List.of("/api/v1/agent/chat", "/api/v1/agent/resume", "/api/v1/agent/resume/ack"), paths);
+        assertEquals(3, tokens.stream().map(this::verifyServiceToken).map(Claims::getId).distinct().count());
+        assertTrue(requests.get(0).contains("\"initial_thread_id\":\"" + thread + "\""));
+        assertTrue(requests.get(1).contains("\"decisionVersion\":1"));
+        assertTrue(requests.get(2).contains("\"proposalId\":\"" + proposal + "\""));
+    }
 
     private static final String SESSION_ID =
             "22222222-2222-4222-8222-222222222222";
@@ -82,6 +157,7 @@ class AgentHttpBoundaryTest {
 
     final CopyOnWriteArrayList<String> requests =
             new CopyOnWriteArrayList<>();
+    final CopyOnWriteArrayList<String> paths = new CopyOnWriteArrayList<>();
 
     volatile String body = """
             {
@@ -177,11 +253,12 @@ class AgentHttpBoundaryTest {
 
         // 7. 模拟Python Agent接口
         server.createContext(
-                "/api/v1/agent/chat",
+                "/api/v1/agent/",
 
                 exchange -> {
 
                     calls.incrementAndGet();
+                    paths.add(exchange.getRequestURI().getPath());
 
                     // 保存收到的认证凭证
                     tokens.add(
@@ -608,11 +685,15 @@ class AgentHttpBoundaryTest {
                         "\"adjustment_target\":{\"planId\":1}"
                 );
 
+        var reservations = mock(AgentFirstTurnRepository.class);
+        when(reservations.reserve(10086L, "测试")).thenReturn("11111111-1111-4111-8111-111111111111");
         var response = new AgentService(
                 client,
                 mock(ConversationService.class),
                 mock(MessageService.class),
-                mock(AgentHistoryMapper.class)
+                mock(AgentHistoryMapper.class),
+                mock(AgentMemoryApprovalService.class),
+                reservations
         ).chat(
                 10086L,
                 SESSION_ID,

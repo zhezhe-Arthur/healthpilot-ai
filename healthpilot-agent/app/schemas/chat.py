@@ -5,8 +5,10 @@ from pydantic import (
     ConfigDict,
     Field,
     field_validator,
+    model_validator,
 )
 
+from app.infrastructure.thread_ownership import validate_thread_id as validate_owned_thread_id, ThreadAccessDeniedError
 from app.schemas.intent import IntentType
 
 
@@ -47,6 +49,19 @@ class ChatRequest(BaseModel):
 
         description="Agent 会话标识",
     )
+    # Java durably reserves this UUID before making the first service call.
+    initial_thread_id: str | None = None
+
+    @model_validator(mode="after")
+    def validate_initial_thread(self):
+        if self.initial_thread_id is not None:
+            if self.thread_id is not None:
+                raise ValueError("新建与已有会话参数不能同时提供")
+            try:
+                validate_owned_thread_id(self.initial_thread_id)
+            except ThreadAccessDeniedError:
+                raise ValueError("新会话标识无效") from None
+        return self
 
     # 消息内容校验
 

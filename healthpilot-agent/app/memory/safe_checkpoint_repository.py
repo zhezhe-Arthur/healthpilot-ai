@@ -3,7 +3,7 @@ import logging
 from dataclasses import dataclass
 
 from sqlalchemy import text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, Connection
 from sqlalchemy.exc import SQLAlchemyError
 from app.memory.clarification_repository import ClarificationRepository
 
@@ -68,17 +68,13 @@ class SafeCheckpointRepository:
             self._engine
         )
 
-    # 4. 保存或更新安全指针
-    def save(
-        self,
-        record: SafeCheckpointRecord,
+    # 4. 在已有事务中保存安全指针
+    @staticmethod
+    def save_in_transaction(
+            connection: Connection,
+            record: SafeCheckpointRecord,
     ) -> None:
-        """
-        保存最后一次通过安全审查的 Checkpoint。
 
-        新会话插入记录，
-        已有会话更新对应的安全指针。
-        """
         statement = text(
             """
             INSERT INTO agent_safe_checkpoints (
@@ -97,30 +93,39 @@ class SafeCheckpointRepository:
                 updated_at = CURRENT_TIMESTAMP(6)
             """
         )
+
+        connection.execute(
+            statement,
+            {
+                "thread_id": record.thread_id,
+                "checkpoint_id": record.checkpoint_id,
+                "checkpoint_ns": record.checkpoint_ns,
+            },
+        )
+
+        # 在同一事务中清除待澄清状态
+        ClarificationRepository.remove_in_transaction(
+            connection,
+            record.thread_id,
+        )
+
+    # 5. 独立保存安全指针
+    def save(
+            self,
+            record: SafeCheckpointRecord,
+    ) -> None:
+
         try:
+
             with self._engine.begin() as connection:
 
-                connection.execute(
-                    statement,
-                    {
-                        "thread_id": record.thread_id,
-
-                        "checkpoint_id": (
-                            record.checkpoint_id
-                        ),
-
-                        "checkpoint_ns": (
-                            record.checkpoint_ns
-                        ),
-                    },
-                )
-                # 在同一数据库事务中
-                # 清除已经消费的待澄清状态
-                self.clarifications.remove_in_transaction(
+                self.save_in_transaction(
                     connection,
-                    record.thread_id,
+                    record,
                 )
+
         except SQLAlchemyError as exc:
+
             logger.error(
                 "保存安全 Checkpoint 指针失败：%s",
                 type(exc).__name__,
@@ -128,7 +133,7 @@ class SafeCheckpointRepository:
 
             raise SafeCheckpointStorageError(
                 "安全 Checkpoint 指针保存失败"
-            ) from exc
+            ) from None
 
     # 5. 查询安全指针
     def get(

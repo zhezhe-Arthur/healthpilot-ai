@@ -4,42 +4,31 @@ import com.healthpilot.server.agent.client.AgentClient;
 import com.healthpilot.server.agent.controller.AgentController;
 import com.healthpilot.server.agent.controller.AgentConversationController;
 import com.healthpilot.server.agent.dto.*;
-import com.healthpilot.server.agent.repository.AgentConversationRepository;
 import com.healthpilot.server.agent.service.*;
 
 import com.healthpilot.server.auth.security.AuthenticatedUser;
 import com.healthpilot.server.common.exception.GlobalExceptionHandler;
 
-import jakarta.persistence.EntityManagerFactory;
 
-import org.flywaydb.core.Flyway;
 
 import org.junit.jupiter.api.*;
 
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.*;
-import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.orm.jpa.JpaTransactionManager;
-import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
-import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
 
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
 
-import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
-import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import org.springframework.web.server.ResponseStatusException;
 
-import tools.jackson.databind.json.JsonMapper;
 
-import javax.sql.DataSource;
 
 import java.util.List;
 import java.util.Map;
@@ -59,7 +48,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 真实业务 Service
  * 模拟 Python Agent
  */
-@SpringJUnitConfig(AgentPersistenceModuleTest.TestConfig.class)
+@SpringBootTest
 class AgentPersistenceModuleTest {
 
     private static final String URL =
@@ -74,7 +63,7 @@ class AgentPersistenceModuleTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
-    @Autowired
+    @MockitoBean
     private AgentClient agentClient;
 
     @Autowired
@@ -100,138 +89,6 @@ class AgentPersistenceModuleTest {
     private String emailB;
 
     private String threadId;
-
-
-    // =================================================
-    // 独立测试配置
-    // =================================================
-
-    @Configuration
-    @EnableTransactionManagement
-    @EnableJpaRepositories(
-            basePackageClasses = AgentConversationRepository.class
-    )
-    @Import({
-            AgentService.class,
-            ConversationService.class,
-            MessageService.class,
-            AgentHistoryMapper.class
-    })
-    static class TestConfig {
-
-        @Bean
-        public DataSource dataSource() {
-
-            String username =
-                    System.getenv("HP_TEST_DB_USER");
-
-            String password =
-                    System.getenv("HP_TEST_DB_PASSWORD");
-
-            if (username == null || username.isBlank()
-                    || password == null) {
-
-                throw new IllegalStateException(
-                        "请通过集中测试脚本设置测试数据库账号和密码"
-                );
-            }
-
-            DriverManagerDataSource dataSource =
-                    new DriverManagerDataSource();
-
-            dataSource.setDriverClassName(
-                    "com.mysql.cj.jdbc.Driver"
-            );
-
-            // 固定测试库，不允许从正式配置读取地址
-            dataSource.setUrl(
-                    "jdbc:mysql://127.0.0.1:3306/healthpilot_test_db"
-            );
-
-            dataSource.setUsername(username);
-            dataSource.setPassword(password);
-
-            return dataSource;
-        }
-
-        @Bean
-        public Flyway flyway(DataSource dataSource) {
-
-            Flyway flyway = Flyway.configure()
-                    .dataSource(dataSource)
-                    .locations("classpath:db/migration")
-                    .cleanDisabled(true)
-                    .load();
-
-            flyway.migrate();
-
-            return flyway;
-        }
-
-        @Bean
-        @DependsOn("flyway")
-        public LocalContainerEntityManagerFactoryBean
-        entityManagerFactory(DataSource dataSource) {
-
-            var factory =
-                    new LocalContainerEntityManagerFactoryBean();
-
-            factory.setDataSource(dataSource);
-
-            factory.setPackagesToScan(
-                    "com.healthpilot.server.agent.entity"
-            );
-
-            factory.setJpaVendorAdapter(
-                    new HibernateJpaVendorAdapter()
-            );
-
-            factory.setJpaPropertyMap(
-                    Map.of(
-                            "hibernate.hbm2ddl.auto", "validate",
-                            "hibernate.type.json_format_mapper", "jackson3",
-                            "hibernate.show_sql", "false"
-                    )
-            );
-
-            return factory;
-        }
-
-        @Bean
-        public JpaTransactionManager transactionManager(
-                EntityManagerFactory entityManagerFactory
-        ) {
-
-            return new JpaTransactionManager(
-                    entityManagerFactory
-            );
-        }
-
-        @Bean
-        public JdbcTemplate jdbcTemplate(
-                DataSource dataSource
-        ) {
-            return new JdbcTemplate(dataSource);
-        }
-
-        @Bean
-        public JsonMapper jsonMapper() {
-            return JsonMapper.builder().build();
-        }
-
-        @Bean
-        public LocalValidatorFactoryBean validator() {
-            return new LocalValidatorFactoryBean();
-        }
-
-        /**
-         * 禁止连接真实 Python Agent。
-         */
-        @Bean
-        public AgentClient agentClient() {
-            return mock(AgentClient.class);
-        }
-    }
 
 
     // =================================================
@@ -333,6 +190,7 @@ class AgentPersistenceModuleTest {
         // 根据本轮生成的唯一邮箱清理测试用户。
         // 外键 CASCADE 同步清理会话和消息。
         if (emailA != null) {
+            jdbcTemplate.update("DELETE FROM decision_requests WHERE user_id = ?", userA);
             jdbcTemplate.update(
                     "DELETE FROM users WHERE email = ?",
                     emailA
@@ -340,6 +198,7 @@ class AgentPersistenceModuleTest {
         }
 
         if (emailB != null) {
+            jdbcTemplate.update("DELETE FROM decision_requests WHERE user_id = ?", userB);
             jdbcTemplate.update(
                     "DELETE FROM users WHERE email = ?",
                     emailB
@@ -367,11 +226,7 @@ class AgentPersistenceModuleTest {
 
     private void createFirstTurn() {
 
-        when(agentClient.chat(
-                userA,
-                SESSION_ID,
-                "你好",
-                null
+        when(agentClient.chatFirstTurn(eq(userA), eq(SESSION_ID), eq("你好"), anyString()
         )).thenReturn(
                 readyResponse("您好")
         );
@@ -669,11 +524,7 @@ class AgentPersistenceModuleTest {
                                 .value("你好")
                 );
 
-        verify(agentClient, times(1)).chat(
-                userA,
-                SESSION_ID,
-                "你好",
-                null
+        verify(agentClient, times(1)).chatFirstTurn(eq(userA), eq(SESSION_ID), eq("你好"), anyString()
         );
 
         verifyNoMoreInteractions(agentClient);
@@ -733,11 +584,7 @@ class AgentPersistenceModuleTest {
                 )
                 .andExpect(status().isNotFound());
 
-        verify(agentClient, times(1)).chat(
-                userA,
-                SESSION_ID,
-                "你好",
-                null
+        verify(agentClient, times(1)).chatFirstTurn(eq(userA), eq(SESSION_ID), eq("你好"), anyString()
         );
 
         verifyNoMoreInteractions(agentClient);
@@ -792,11 +639,7 @@ class AgentPersistenceModuleTest {
 
         assertEquals(2L, countMessages(threadId));
 
-        verify(agentClient, times(1)).chat(
-                userA,
-                SESSION_ID,
-                "你好",
-                null
+        verify(agentClient, times(1)).chatFirstTurn(eq(userA), eq(SESSION_ID), eq("你好"), anyString()
         );
 
         verifyNoMoreInteractions(agentClient);
@@ -814,11 +657,7 @@ class AgentPersistenceModuleTest {
     @Test
     void shouldNotPersistHiddenReviewData() {
 
-        when(agentClient.chat(
-                userA,
-                SESSION_ID,
-                "生成计划",
-                null
+        when(agentClient.chatFirstTurn(eq(userA), eq(SESSION_ID), eq("生成计划"), anyString()
         )).thenReturn(
                 new AgentChatResponse(
                         "REVIEW",
@@ -918,11 +757,7 @@ class AgentPersistenceModuleTest {
                 )
         );
 
-        when(agentClient.chat(
-                userA,
-                SESSION_ID,
-                "制定健康计划",
-                null
+        when(agentClient.chatFirstTurn(eq(userA), eq(SESSION_ID), eq("制定健康计划"), anyString()
         )).thenReturn(
                 new AgentChatResponse(
                         "READY",
@@ -1079,11 +914,7 @@ class AgentPersistenceModuleTest {
     @Test
     void shouldNotPersistWhenAgentFails() {
 
-        when(agentClient.chat(
-                userA,
-                SESSION_ID,
-                "测试失败",
-                null
+        when(agentClient.chatFirstTurn(eq(userA), eq(SESSION_ID), eq("测试失败"), anyString()
         )).thenThrow(
                 new IllegalStateException("模拟上游失败")
         );

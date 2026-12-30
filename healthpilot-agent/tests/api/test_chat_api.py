@@ -101,6 +101,7 @@ def test_chat_success(client, monkeypatch):
         thread_id="11111111-1111-4111-8111-111111111111",
         health_agent=client.app.state.health_agent,
         registry=client.app.state.safe_checkpoint_registry,
+        pending_repository=client.app.state.pending_interrupt_repository,
         business_context=BusinessRequestContext(
             AuthenticatedContext("test-java", 10086, "test-jti", 0, 30),
             client.app.state.java_business_client,
@@ -150,6 +151,7 @@ def test_existing_thread(client, monkeypatch):
         thread_id="11111111-1111-4111-8111-111111111111",
         health_agent=client.app.state.health_agent,
         registry=client.app.state.safe_checkpoint_registry,
+        pending_repository=client.app.state.pending_interrupt_repository,
         business_context=BusinessRequestContext(
             AuthenticatedContext("test-java", 10086, "test-jti", 0, 30),
             client.app.state.java_business_client,

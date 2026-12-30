@@ -296,7 +296,7 @@ class DecisionModuleTest {
         assertEquals(plan.id().toString(), result.resultReference().get("planId").asString());
         assertEquals("CONFIRMED", result.resultReference().get("status").asString());
         // 审批不允许再次调用 Python Agent。
-        verify(agentClient, times(1)).chat(a.id(), a.sid(), MESSAGE, null);
+        verify(agentClient, times(1)).chatFirstTurn(eq(a.id()), eq(a.sid()), eq(MESSAGE), anyString());
         verifyNoMoreInteractions(agentClient);
     }
 
@@ -745,7 +745,10 @@ class DecisionModuleTest {
 
     private void stub(Login login, String requestThread, String responseThread,
                       String status, String intent, Object data, Map<String, Object> target) {
-        when(agentClient.chat(login.id(), login.sid(), MESSAGE, requestThread))
+        var reply = requestThread == null
+                ? agentClient.chatFirstTurn(eq(login.id()), eq(login.sid()), eq(MESSAGE), anyString())
+                : agentClient.chat(login.id(), login.sid(), MESSAGE, requestThread);
+        when(reply)
                 .thenReturn(new AgentChatResponse(status, responseThread, intent,
                         data, List.of(), List.of(), target));
     }

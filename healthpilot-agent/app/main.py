@@ -1,5 +1,6 @@
 
 import logging
+from functools import partial
 
 from contextlib import (
     asynccontextmanager,
@@ -51,6 +52,8 @@ from app.infrastructure.thread_ownership_repository import (
 from app.services.environment_service import (
     open_environment_service,
 )
+from app.memory.pending_interrupt_repository import PendingInterruptRepository
+
 
 logger = logging.getLogger(__name__)
 
@@ -172,6 +175,21 @@ async def lifespan(app: FastAPI):
 
         app.state.safe_checkpoint_registry = registry
 
+        # 5. 创建待审批 Checkpoint Repository
+        pending_interrupt_repository = (
+            PendingInterruptRepository(
+                engine=resources.engine,
+            )
+        )
+
+        app.state.pending_interrupt_repository = (
+            pending_interrupt_repository
+        )
+
+        logger.info(
+            "人工审批 Checkpoint Repository 初始化成功"
+        )
+
         logger.info(
             "持久化安全 Checkpoint 注册表初始化成功"
         )
@@ -207,7 +225,7 @@ async def lifespan(app: FastAPI):
 
         # 5. 创建 Health Agent
         health_agent = await to_thread.run_sync(
-            create_health_agent,
+            partial(create_health_agent, enable_memory_hitl=True),
             checkpointer,
         )
 
@@ -226,6 +244,7 @@ async def lifespan(app: FastAPI):
                     # 1. 清除 Health Agent 引用
                     app.state.health_agent = None
                     app.state.safe_checkpoint_registry = None
+                    app.state.pending_interrupt_repository = None
                     app.state.thread_ownership_repository = None
                     app.state.environment_service = None
 

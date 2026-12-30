@@ -1,6 +1,8 @@
 package com.healthpilot.server.decision.controller;
 
 import com.healthpilot.server.auth.security.AuthenticatedUser;
+import com.healthpilot.server.agent.dto.MessageResponse;
+import com.healthpilot.server.agent.service.AgentResumeService;
 import com.healthpilot.server.common.ApiResponse;
 
 import com.healthpilot.server.decision.dto.DecisionPageResponse;
@@ -8,6 +10,7 @@ import com.healthpilot.server.decision.dto.DecisionResponse;
 import com.healthpilot.server.decision.dto.ResolveDecisionRequest;
 
 import com.healthpilot.server.decision.enums.DecisionStatus;
+import com.healthpilot.server.decision.enums.DecisionType;
 import com.healthpilot.server.decision.service.DecisionService;
 
 import jakarta.validation.Valid;
@@ -17,6 +20,8 @@ import org.springframework.http.ResponseEntity;
 
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * 人工参与决策 REST 接口。
@@ -26,13 +31,17 @@ import org.springframework.web.bind.annotation.*;
 public class DecisionController {
 
     private final DecisionService decisionService;
+    private final AgentResumeService resumeService;
+    private static final Logger logger = LoggerFactory.getLogger(DecisionController.class);
 
 
     public DecisionController(
-            DecisionService decisionService
+            DecisionService decisionService,
+            AgentResumeService resumeService
     ) {
 
         this.decisionService = decisionService;
+        this.resumeService = resumeService;
     }
 
 
@@ -117,13 +126,9 @@ public class DecisionController {
             ResolveDecisionRequest request
     ) {
 
-        return success(
-                decisionService.approveDecision(
-                        currentUser.id(),
-                        decisionId,
-                        request
-                )
-        );
+        var decision = decisionService.approveDecision(currentUser.id(), decisionId, request);
+        resumeAfterResolution(currentUser, decisionId, decision);
+        return success(decision);
     }
 
 
@@ -144,13 +149,28 @@ public class DecisionController {
             ResolveDecisionRequest request
     ) {
 
-        return success(
-                decisionService.rejectDecision(
-                        currentUser.id(),
-                        decisionId,
-                        request
-                )
-        );
+        var decision = decisionService.rejectDecision(currentUser.id(), decisionId, request);
+        resumeAfterResolution(currentUser, decisionId, decision);
+        return success(decision);
+    }
+
+    @PostMapping("/{decisionId}/resume")
+    public ResponseEntity<ApiResponse<MessageResponse>> resume(
+            @AuthenticationPrincipal AuthenticatedUser currentUser,
+            @PathVariable("decisionId") Long decisionId
+    ) {
+        return success(resumeService.resumeIfPending(
+                currentUser.id(), currentUser.sessionId(), decisionId).orElse(null));
+    }
+
+    private void resumeAfterResolution(AuthenticatedUser user, Long decisionId, DecisionResponse decision) {
+        if (decision.decisionType() == DecisionType.MEMORY_CHANGE) {
+            try {
+                resumeService.resumeIfPending(user.id(), user.sessionId(), decisionId);
+            } catch (RuntimeException exception) {
+                logger.warn("Agent 暂未恢复，审批结果已保存：{}", exception.getClass().getSimpleName());
+            }
+        }
     }
 
 

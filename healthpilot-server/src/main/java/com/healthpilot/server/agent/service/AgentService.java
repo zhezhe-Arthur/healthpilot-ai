@@ -4,6 +4,7 @@ import com.healthpilot.server.agent.client.AgentClient;
 import com.healthpilot.server.agent.dto.AgentChatResponse;
 import com.healthpilot.server.agent.dto.ChatRequest;
 import com.healthpilot.server.agent.dto.ChatResponse;
+import com.healthpilot.server.agent.repository.AgentFirstTurnRepository;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,6 +48,8 @@ public class AgentService {
 
     // 历史消息转换器
     private final AgentHistoryMapper historyMapper;
+    private final AgentMemoryApprovalService memoryApprovals;
+    private final AgentFirstTurnRepository firstTurns;
 
     // 当前正在处理请求的会话
     private final Set<String> processingThreads =
@@ -59,12 +62,16 @@ public class AgentService {
             AgentClient agentClient,
             ConversationService conversationService,
             MessageService messageService,
-            AgentHistoryMapper historyMapper
+            AgentHistoryMapper historyMapper,
+            AgentMemoryApprovalService memoryApprovals,
+            AgentFirstTurnRepository firstTurns
     ) {
         this.agentClient = agentClient;
         this.conversationService = conversationService;
         this.messageService = messageService;
         this.historyMapper = historyMapper;
+        this.memoryApprovals = memoryApprovals;
+        this.firstTurns = firstTurns;
     }
 
     /**
@@ -96,46 +103,36 @@ public class AgentService {
                     threadId
             );
 
-            // 防止同一会话同时执行多个请求
-            if (!processingThreads.add(threadId)) {
-
-                throw new ResponseStatusException(
-                        HttpStatus.CONFLICT,
-                        "当前会话正在处理消息，请稍后再试"
-                );
-            }
         }
 
+        String executionThread = existingConversation ? threadId : firstTurns.reserve(userId, message);
+        if (!processingThreads.add(executionThread)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "当前会话正在处理消息，请稍后再试");
+        }
         try {
-
-            // 3. 调用 Python Agent 服务
-            AgentChatResponse agentResponse =
-                    agentClient.chat(
-                            userId,
-                            sessionId,
-                            message,
-                            threadId
-                    );
+            AgentChatResponse agentResponse = existingConversation
+                    ? agentClient.chat(userId, sessionId, message, executionThread)
+                    : agentClient.chatFirstTurn(userId, sessionId, message, executionThread);
 
             // 4. 转换为前端响应 DTO
             ChatResponse response =
                     ChatResponse.from(agentResponse);
 
-            // 5. 持久化聊天记录及候选决策
-            // 6. 返回完整聊天响应
-            return persistChatHistory(
-                    userId,
-                    threadId,
-                    message,
-                    response
-            );
+            if ("WAITING_APPROVAL".equals(response.status())) {
+                var decision = memoryApprovals.saveWaitingTurn(
+                        userId, threadId, response.threadId(), message, agentResponse.approval_request());
+                response = new ChatResponse(response.status(), response.threadId(), response.intent(), null,
+                        response.messages(), response.memoryCandidates(), null, decision);
+            } else {
+                response = persistChatHistory(userId, threadId, message, response);
+                if (!existingConversation) {
+                    firstTurns.complete(userId, executionThread);
+                }
+            }
+            return response;
 
         } finally {
-
-            // 7. 无论执行成功还是失败，都释放会话占用状态
-            if (existingConversation) {
-                processingThreads.remove(threadId);
-            }
+            processingThreads.remove(executionThread);
         }
     }
 
