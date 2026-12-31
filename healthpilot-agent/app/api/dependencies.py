@@ -1,7 +1,7 @@
 
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import Depends, HTTPException
 
 from fastapi.security import (
     HTTPBearer,
@@ -37,7 +37,7 @@ bearer_scheme = HTTPBearer(
 
 
 # 2. 服务身份认证依赖
-def require_service_auth(
+def _authenticate_service(
     credentials: Annotated[
         HTTPAuthorizationCredentials | None,
         Depends(bearer_scheme),
@@ -75,6 +75,20 @@ def require_service_auth(
         token
     )
 
+def require_service_auth(
+    context: Annotated[AuthenticatedContext, Depends(_authenticate_service)],
+) -> AuthenticatedContext:
+    if context.purpose is not None:
+        raise HTTPException(status_code=403, detail="服务凭证用途不匹配")
+    return context
+
+
+def require_scheduled_environment_access(
+    context: Annotated[AuthenticatedContext, Depends(_authenticate_service)],
+) -> AuthenticatedContext:
+    if context.purpose != "scheduled_environment":
+        raise HTTPException(status_code=403, detail="需要后台环境查询凭证")
+    return context
 
 # 3. Chat接口安全依赖
 

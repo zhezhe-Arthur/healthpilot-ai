@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.util.Date;
 import java.util.UUID;
 
+
 /**
  * Java 调用 Python Agent 时的服务JWT签发器。
  */
@@ -133,14 +134,38 @@ public class ServiceJwtIssuer {
                 delegationToken
         );
     }
+    /**
+     * 签发后台调度环境查询专用 JWT。
+     */
+    public String issueForScheduledEnvironment(
+            Long userId
+    ) {
 
+        return issueInternal(
+                userId,
+                null,
+                "scheduled_environment"
+        );
+    }
 
+    private String issueInternal(
+            Long userId,
+            String delegationToken
+    ) {
+
+        return issueInternal(
+                userId,
+                delegationToken,
+                null
+        );
+    }
     /**
      * 服务JWT统一签发逻辑。
      */
     private String issueInternal(
             Long userId,
-            String delegationToken
+            String delegationToken,
+            String purpose
     ) {
 
         // 1. 校验用户身份
@@ -189,6 +214,13 @@ public class ServiceJwtIssuer {
                     delegationToken
             );
         }
+        if (purpose != null) {
+
+            builder.claim(
+                    "purpose",
+                    purpose
+            );
+        }
 
         // 5. 使用Java私钥签名
         return builder
@@ -200,6 +232,5 @@ public class ServiceJwtIssuer {
 
                 .compact();
     }
-
 
 }

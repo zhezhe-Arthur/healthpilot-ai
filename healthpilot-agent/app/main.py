@@ -53,6 +53,7 @@ from app.services.environment_service import (
     open_environment_service,
 )
 from app.memory.pending_interrupt_repository import PendingInterruptRepository
+from app.api.reminder_environment import router as reminder_environment_router
 
 
 logger = logging.getLogger(__name__)
@@ -320,6 +321,10 @@ def create_app() -> FastAPI:
     # 注册Agent对话接口
     application.include_router(
         chat_router
+    )
+
+    application.include_router(
+        reminder_environment_router
     )
     return application
 

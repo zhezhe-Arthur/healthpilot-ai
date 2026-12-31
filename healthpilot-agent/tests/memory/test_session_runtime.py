@@ -398,4 +398,6 @@ def test_run_request_passes_thread_id(
         thread_id="thread-001",
         registry=runtime.safe_checkpoint_registry,
         environment_context=None,
+        pending_repository=None,
+        user_id=None,
     )

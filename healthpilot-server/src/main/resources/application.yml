@@ -111,3 +111,10 @@ jpa:
     ddl-auto: validate
   properties:
     hibernate.type.json_format_mapper: jackson3
+
+# 健康任务调度
+healthpilot:
+  scheduling:
+    enabled: ${HEALTH_SCHEDULING_ENABLED:false}
+    poll-interval-ms: 5000
+    initialize-on-startup: ${HEALTH_SCHEDULING_INITIALIZE:false}

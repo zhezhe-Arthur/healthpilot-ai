@@ -31,6 +31,7 @@ import java.util.Optional;
 
 import static com.healthpilot.server.healthplan.exception
         .HealthPlanBusinessException.Reason.*;
+import com.healthpilot.server.scheduling.service.HealthTaskScheduleService;
 
 @Service
 public class HealthPlanService {
@@ -39,17 +40,20 @@ public class HealthPlanService {
     private final HealthPlanItemRepository itemRepository;
     private final Validator validator;
     private final EntityManager entityManager;
+    private final HealthTaskScheduleService scheduleService;
 
     public HealthPlanService(
             HealthPlanRepository planRepository,
             HealthPlanItemRepository itemRepository,
             Validator validator,
-            EntityManager entityManager
+            EntityManager entityManager,
+            HealthTaskScheduleService scheduleService
     ) {
         this.planRepository = planRepository;
         this.itemRepository = itemRepository;
         this.validator = validator;
         this.entityManager = entityManager;
+        this.scheduleService = scheduleService;
     }
 
     /**
@@ -62,6 +66,9 @@ public class HealthPlanService {
             SaveHealthPlanDraftRequest request
     ) {
         validateDraftRequest(request);
+
+        // 防止创建草稿与正式计划确认并发冲突。
+        scheduleService.lockUser(userId);
 
         LocalDate weekStartDate = request.weekStartDate();
 
@@ -201,6 +208,7 @@ public class HealthPlanService {
             );
         }
 
+        scheduleService.lockUser(userId);
         HealthPlanEntity plan = planRepository
                 .findForUpdateByIdAndUserId(planId, userId)
                 .orElseThrow(() ->
@@ -241,13 +249,17 @@ public class HealthPlanService {
             );
         }
 
-        // DRAFT -> CONFIRMED
         plan.confirm();
 
-        // flush触发SQL更新和乐观锁检查
         planRepository.saveAndFlush(plan);
-        // 数据库 DATETIME(6) 会舍入 Java 纳秒值，响应使用实际已保存的时间。
+
         entityManager.refresh(plan);
+
+        // 正式计划确认后生成调度任务。
+        scheduleService.synchronizeConfirmedPlan(
+                plan,
+                items
+        );
 
         return HealthPlanResponse.from(plan, items);
     }
@@ -374,7 +386,7 @@ public class HealthPlanService {
             );
         }
 
-
+        scheduleService.lockUser(userId);
         HealthPlanEntity plan;
 
         boolean creating = targetId == null;
@@ -385,10 +397,12 @@ public class HealthPlanService {
 
             // 创建决策不得覆盖已经存在的计划
             boolean exists =
-                    planRepository.existsByUserIdAndWeekStartDate(
-                            userId,
-                            request.weekStartDate()
-                    );
+                    planRepository
+                            .findForUpdateByUserIdAndWeekStartDate(
+                                    userId,
+                                    request.weekStartDate()
+                            )
+                            .isPresent();
 
             if (exists) {
 
@@ -507,8 +521,13 @@ public class HealthPlanService {
         // 10. 获取数据库中的最终状态
         entityManager.refresh(plan);
 
+        // 11. 同步正式计划的调度任务
+        scheduleService.synchronizeConfirmedPlan(
+                plan,
+                savedItems
+        );
 
-        // 11. 返回成功结果
+        // 12. 返回成功结果
         return Optional.of(
                 HealthPlanResponse.from(
                         plan,

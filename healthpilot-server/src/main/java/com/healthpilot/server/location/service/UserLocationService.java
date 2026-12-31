@@ -18,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Optional;
+import com.healthpilot.server.scheduling.service.HealthTaskScheduleService;
 
 /**
  * 用户所在地管理服务。
@@ -31,20 +32,18 @@ public class UserLocationService {
 
     private final GeoRegionService geoRegionService;
 
+    private final HealthTaskScheduleService scheduleService;
+
     public UserLocationService(
             UserLocationRepository userLocationRepository,
             GeoRegionRepository geoRegionRepository,
-            GeoRegionService geoRegionService
+            GeoRegionService geoRegionService,
+            HealthTaskScheduleService scheduleService
     ) {
-
-        this.userLocationRepository =
-                userLocationRepository;
-
-        this.geoRegionRepository =
-                geoRegionRepository;
-
-        this.geoRegionService =
-                geoRegionService;
+        this.userLocationRepository = userLocationRepository;
+        this.geoRegionRepository = geoRegionRepository;
+        this.geoRegionService = geoRegionService;
+        this.scheduleService = scheduleService;
     }
 
     /**
@@ -89,6 +88,7 @@ public class UserLocationService {
             );
         }
 
+        scheduleService.lockUser(userId);
         Long regionId = request.regionId();
 
         // 校验目标区域是否允许选择。
@@ -100,7 +100,7 @@ public class UserLocationService {
 
         // 查询用户是否已经设置所在地。
         Optional<UserLocationEntity> optional =
-                userLocationRepository.findById(userId);
+                userLocationRepository.findForUpdate(userId);
 
         UserLocationEntity entity;
 
@@ -146,7 +146,8 @@ public class UserLocationService {
                     exception
             );
         }
-
+        // 所在地发生变化后，重新计算提醒任务的有效时区。
+        scheduleService.synchronizeUser(userId);
         return UserLocationResponse.from(
                 saved,
                 location

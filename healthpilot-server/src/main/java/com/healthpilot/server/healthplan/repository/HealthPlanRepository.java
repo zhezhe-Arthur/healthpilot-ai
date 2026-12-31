@@ -9,6 +9,9 @@ import jakarta.persistence.LockModeType;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.data.domain.Pageable;
 
 public interface HealthPlanRepository
         extends JpaRepository<HealthPlanEntity, Long> {
@@ -38,5 +41,49 @@ public interface HealthPlanRepository
     boolean existsByUserIdAndWeekStartDate(
             Long userId,
             LocalDate weekStartDate
+    );
+
+    /**
+     * 查询指定用户当前及未来需要同步的正式计划。
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+    SELECT p
+    FROM HealthPlanEntity p
+    WHERE p.userId = :userId
+      AND p.status = 'CONFIRMED'
+      AND p.weekStartDate >= :earliestWeek
+    ORDER BY p.id ASC
+    """)
+    List<HealthPlanEntity> findConfirmedForScheduling(
+            @Param("userId") Long userId,
+            @Param("earliestWeek") LocalDate earliestWeek
+    );
+
+    /**
+     * 查询指定周的计划最新状态。
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<HealthPlanEntity>
+    findForUpdateByUserIdAndWeekStartDate(
+            Long userId,
+            LocalDate weekStartDate
+    );
+
+    /**
+     * 分批查询需要初始化调度的用户。
+     */
+    @Query("""
+    SELECT DISTINCT p.userId
+    FROM HealthPlanEntity p
+    WHERE p.status = 'CONFIRMED'
+      AND p.weekStartDate >= :earliestWeek
+      AND p.userId > :afterUserId
+    ORDER BY p.userId ASC
+    """)
+    List<Long> findSchedulingUserIds(
+            @Param("earliestWeek") LocalDate earliestWeek,
+            @Param("afterUserId") Long afterUserId,
+            Pageable pageable
     );
 }

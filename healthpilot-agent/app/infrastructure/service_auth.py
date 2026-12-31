@@ -63,6 +63,7 @@ class AuthenticatedContext:
         default=None,
         repr=False,
     )
+    purpose: str | None = None
 
 
 # ==========================================
@@ -435,6 +436,12 @@ def authenticate_service_jwt(
     # 7.8 提取用户委托凭证
     # ======================================
 
+    purpose = payload.get("purpose")
+    if "purpose" in payload and (
+        purpose != "scheduled_environment" or "delegation_token" in payload
+    ):
+        raise ServiceAuthenticationError("服务JWT用途不合法")
+
     delegation_token = None
 
     # 仅在外层JWT通过签名验证后提取委托凭证
@@ -491,4 +498,5 @@ def authenticate_service_jwt(
         expires_at=expires_at,
 
         delegation_token=delegation_token,
+        purpose=purpose,
     )

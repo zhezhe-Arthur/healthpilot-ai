@@ -1,14 +1,16 @@
 com\healthpilot\server\decision\DecisionJdbcPreflightTest.class
 com\healthpilot\server\geo\importer\GeoDatasetModuleTest.class
 com\healthpilot\server\auth\InternalServiceAuthenticatorTest.class
-com\healthpilot\server\agent\AgentPersistenceModuleTest$TestConfig.class
 com\healthpilot\geoimport\GeoImportApplicationTest.class
 com\healthpilot\server\location\InternalUserLocationTest.class
 com\healthpilot\server\auth\InternalSecurityIntegrationTest$Login.class
+com\healthpilot\server\scheduling\HealthTaskExecutionModuleTest.class
 com\healthpilot\server\decision\DecisionModuleTest.class
+com\healthpilot\server\scheduling\HealthTaskExecutionDatabaseTest.class
 com\healthpilot\server\auth\InternalServiceAuthenticationFilterTest.class
 com\healthpilot\server\decision\DecisionModuleTest$Proposal.class
 com\healthpilot\server\auth\InternalSecurityIntegrationTest.class
+com\healthpilot\server\scheduling\HealthTaskScheduleModuleTest.class
 com\healthpilot\server\memory\UserMemoryModuleTest$Login.class
 com\healthpilot\server\decision\DecisionModuleTest$Login.class
 com\healthpilot\server\geo\importer\GeoImportModuleTest.class
@@ -21,4 +23,6 @@ com\healthpilot\server\agent\AgentPersistenceModuleTest.class
 com\healthpilot\server\agent\AgentTransportConfigTest.class
 com\healthpilot\server\location\InternalUserLocationTest$Login.class
 com\healthpilot\server\geo\importer\GeoImportModuleTest$TestConfig.class
+com\healthpilot\server\scheduling\HealthNotificationModuleTest.class
 com\healthpilot\server\memory\UserMemoryModuleTest.class
+com\healthpilot\server\scheduling\SchedulingDatabaseFixture.class
