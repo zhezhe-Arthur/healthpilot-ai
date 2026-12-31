@@ -1,3 +1,5 @@
+import type { Decision } from './healthManagement';
+
 export interface ApiResponse<T> {
   code: number;
   message: string;
@@ -19,13 +21,14 @@ export interface ChatRequest {
   threadId: string | null;
 }
 export interface ChatResponse {
-  status: 'READY' | 'REVIEW' | 'REJECT';
+  status: 'READY' | 'REVIEW' | 'REJECT' | 'WAITING_APPROVAL';
   threadId: string;
   intent: string | null;
   data: unknown;
   messages: string[];
   memoryCandidates: Record<string, unknown>[];
   adjustmentTarget: Record<string, unknown> | null;
+  decision?: Decision | null;
 }
 export type ActivityLevel =
   'SEDENTARY' | 'LIGHT' | 'MODERATE' | 'ACTIVE' | 'VERY_ACTIVE';
@@ -79,6 +82,13 @@ export interface Plan {
   confirmedAt: string | null;
   items: PlanItem[];
 }
+export interface PlanDraft {
+  weekStartDate: string;
+  aiSummary?: string | null;
+  items: (Omit<PlanItem, 'id' | 'description'> & {
+    description?: string | null;
+  })[];
+}
 export interface Feedback {
   execution: 'all' | 'most' | 'few';
   sleep: 'better' | 'same' | 'worse';
@@ -125,6 +135,7 @@ export interface HistoryMessage {
   responseStatus: ChatResponse['status'] | null;
   responsePayload: unknown;
   createdAt: string;
+  decisions?: Decision[];
 }
 export interface MessagePage {
   threadId: string;

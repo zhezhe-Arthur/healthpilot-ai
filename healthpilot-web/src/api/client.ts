@@ -33,7 +33,7 @@ export function toApiError(error: unknown): ApiError {
     const retry = retryAfterSeconds(error.response?.headers['retry-after']);
     const labels: Record<number, string> = {
       401: '登录已过期，请重新登录。',
-      403: '没有访问权限，或会话已失效。请尝试新建对话。',
+      403: '没有权限访问该资源，或会话已失效。',
       429: '请求较多，请稍后再试。',
       502: 'AI 服务响应异常，请稍后再试。',
       503: '服务暂时不可用，请稍后再试。',

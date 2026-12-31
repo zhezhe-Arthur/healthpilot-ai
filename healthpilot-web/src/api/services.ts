@@ -13,6 +13,7 @@ import type {
   GoalStatus,
   Metrics,
   Plan,
+  PlanDraft,
   Profile,
   ProfileInput,
   Tokens,
@@ -100,6 +101,18 @@ export const healthApi = {
     }),
   plans: (signal?: AbortSignal) =>
     request<Plan[]>({ url: '/v1/health-plans', signal }),
+  planByWeek: (weekStartDate: string, signal?: AbortSignal) =>
+    request<Plan>({
+      url: '/v1/health-plans/' + encodeURIComponent(weekStartDate),
+      signal,
+    }),
+  savePlanDraft: (data: PlanDraft, signal?: AbortSignal) =>
+    request<Plan>({
+      method: 'POST',
+      url: '/v1/health-plans/draft',
+      data,
+      signal,
+    }),
   confirmPlan: (plan: Plan) =>
     request<Plan>({
       method: 'POST',

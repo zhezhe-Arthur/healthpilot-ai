@@ -8,7 +8,15 @@ function mentionsQuantity(text: string, quantity: number, unit: string) {
   return index >= 0 && (index === 0 || !/[\d.]/.test(compact[index - 1] ?? ''));
 }
 
-export function PlanPreviewCard({ plan }: { plan: PlanPreview }) {
+export function PlanPreviewCard({
+  plan,
+  label = '候选计划 · 待确认',
+  preview = true,
+}: {
+  plan: PlanPreview;
+  label?: string;
+  preview?: boolean;
+}) {
   // 服务端已经按画像时区确定日期。按日历日加算，不转换为浏览器本地时间。
   const start = Date.parse(plan.weekStartDate + 'T00:00:00Z');
   const dates = Array.from('一二三四五六日', (label, index) => ({
@@ -16,12 +24,15 @@ export function PlanPreviewCard({ plan }: { plan: PlanPreview }) {
     date: new Date(start + index * 86400000).toISOString().slice(0, 10),
   }));
   return (
-    <section className="plan-preview" aria-label="候选健康计划">
+    <section
+      className="plan-preview"
+      aria-label={preview ? '候选健康计划' : label}
+    >
       <div className="preview-heading">
         <h2>
           <CalendarOutlined /> 七天健康计划
         </h2>
-        <span>候选计划 · 待确认</span>
+        <span>{label}</span>
       </div>
       <div className="preview-range">
         {plan.weekStartDate} 至 {dates.at(-1)?.date}
@@ -65,10 +76,12 @@ export function PlanPreviewCard({ plan }: { plan: PlanPreview }) {
           </section>
         );
       })}
-      <p className="preview-note">
-        <SafetyOutlined />{' '}
-        仅供参考，尚未保存或生效。请结合自身情况核对安排，不要据此调整用药。
-      </p>
+      {preview && (
+        <p className="preview-note">
+          <SafetyOutlined />{' '}
+          仅供参考，尚未保存或生效。请结合自身情况核对安排，不要据此调整用药。
+        </p>
+      )}
     </section>
   );
 }

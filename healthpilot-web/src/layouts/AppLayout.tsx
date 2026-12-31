@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { App, Avatar, Button, Drawer } from 'antd';
+import { useEffect, useState } from 'react';
+import { App, Avatar, Badge, Button, Drawer } from 'antd';
 import {
   AppstoreOutlined,
   CommentOutlined,
@@ -10,10 +10,15 @@ import {
   LogoutOutlined,
   MenuOutlined,
   ArrowUpOutlined,
+  BookOutlined,
+  ClockCircleOutlined,
+  BellOutlined,
 } from '@ant-design/icons';
 import { NavLink, Outlet, useLocation } from 'react-router';
 import { useSession } from '../stores/session';
 import { logout } from '../api/client';
+import { notificationApi } from '../api/healthManagement';
+import { useNotifications } from '../stores/notifications';
 
 const links = [
   { to: '/', label: '健康总览', icon: <AppstoreOutlined /> },
@@ -22,13 +27,44 @@ const links = [
   { to: '/goals', label: '健康目标', icon: <FlagOutlined /> },
   { to: '/plans', label: '每周计划', icon: <CalendarOutlined /> },
   { to: '/assessments', label: '每周评估', icon: <BarChartOutlined /> },
+  { to: '/memories', label: '长期记忆', icon: <BookOutlined /> },
+  { to: '/reminders', label: '提醒设置', icon: <ClockCircleOutlined /> },
+  { to: '/notifications', label: '通知中心', icon: <BellOutlined /> },
 ];
 export default function AppLayout() {
   const [open, setOpen] = useState(false);
   const email = useSession((s) => s.email);
   const generation = useSession((s) => s.generation);
+  const unread = useNotifications((state) => state.count);
+  const unreadRevision = useNotifications((state) => state.revision);
   const { message } = App.useApp();
   const location = useLocation();
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: number | undefined;
+    async function poll() {
+      try {
+        const { unreadCount } = await notificationApi.unreadCount(
+          controller.signal,
+        );
+        if (
+          !controller.signal.aborted &&
+          useSession.getState().generation === generation
+        )
+          useNotifications.setState({ count: unreadCount });
+      } catch {
+        // Keep the last known count while the notification service recovers.
+      } finally {
+        if (!controller.signal.aborted)
+          timer = window.setTimeout(() => void poll(), 60_000);
+      }
+    }
+    void poll();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [generation, unreadRevision]);
   const navigation = (
     <>
       <NavLink className="brand" to="/">
@@ -49,6 +85,7 @@ export default function AppLayout() {
             {link.icon}
             <span>{link.label}</span>
             {link.to === '/chat' && <span className="ai-badge">AI</span>}
+            {link.to === '/notifications' && <Badge count={unread ?? 0} />}
           </NavLink>
         ))}
       </nav>

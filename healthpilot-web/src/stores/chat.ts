@@ -9,6 +9,7 @@ import type {
 } from '../types/api';
 import { parsePlanPreview, type PlanPreview } from '../utils/planPreview';
 import type { ApiError } from '../api/client';
+import type { Decision } from '../types/healthManagement';
 
 export interface ChatMessage {
   id: string;
@@ -17,6 +18,7 @@ export interface ChatMessage {
   status?: ChatResponse['status'];
   intent?: string | null;
   plan?: PlanPreview;
+  decisions?: Decision[];
 }
 interface ChatState {
   threadId: string | null;
@@ -106,6 +108,14 @@ function historyMessage(message: HistoryMessage): ChatMessage {
           status: message.responseStatus ?? undefined,
           intent: message.intent,
           plan,
+          decisions:
+            message.responseStatus === 'READY'
+              ? message.decisions
+              : message.responseStatus === 'WAITING_APPROVAL'
+                ? message.decisions?.filter(
+                    (item) => item.decisionType === 'MEMORY_CHANGE',
+                  )
+                : undefined,
         }
       : {}),
   };
@@ -378,7 +388,11 @@ export const useChat = create<ChatState>((set, get) => ({
       }
       if (get().initialized) void get().loadList();
       if (!current()) return;
-      if (!['READY', 'REVIEW', 'REJECT'].includes(response.status))
+      if (
+        !['READY', 'REVIEW', 'REJECT', 'WAITING_APPROVAL'].includes(
+          response.status,
+        )
+      )
         throw new Error('Invalid chat status');
       // Non-READY never renders business data or memory candidates, even if a server misbehaves.
       const generating =
@@ -392,12 +406,20 @@ export const useChat = create<ChatState>((set, get) => ({
           : '';
       const hints =
         response.messages?.filter((m) => m && m !== body).join('\n\n') || '';
+      const decision =
+        response.status === 'READY' ||
+        (response.status === 'WAITING_APPROVAL' &&
+          response.decision?.decisionType === 'MEMORY_CHANGE')
+          ? response.decision
+          : null;
       const fallback =
         response.status === 'REVIEW'
           ? '本次请求暂未通过安全检查，请稍后再试或调整问题。'
           : response.status === 'REJECT'
             ? '这个请求暂时无法提供帮助。你可以换一个健康管理问题。'
-            : '已收到响应。相关业务操作仍需通过对应页面完成。';
+            : response.status === 'WAITING_APPROVAL'
+              ? '此会话正在等待人工审批。'
+              : '已收到响应。相关业务操作仍需通过对应页面完成。';
       remember(response.threadId);
       set((s) => ({
         threadId: response.threadId,
@@ -414,6 +436,7 @@ export const useChat = create<ChatState>((set, get) => ({
             plan,
             status: response.status,
             intent: response.intent,
+            ...(decision ? { decisions: [decision] } : {}),
           },
         ],
       }));

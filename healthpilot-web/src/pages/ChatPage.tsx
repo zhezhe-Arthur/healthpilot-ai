@@ -15,6 +15,8 @@ import { ErrorNotice } from '../components/Feedback';
 import { SafeMarkdown } from '../components/SafeMarkdown';
 import { ConversationSidebar } from '../components/ConversationSidebar';
 import { PlanPreviewCard } from '../components/PlanPreviewCard';
+import { DecisionCard } from '../components/DecisionCard';
+import { isPlanDecision } from '../utils/decisions';
 
 const shortcuts = [
   {
@@ -33,11 +35,15 @@ const shortcuts = [
     text: '最近感觉有点压力，有哪些日常放松的方法？',
   },
 ];
-export default function ChatPage() {
+export default function ChatPage({
+  initialDraft = '',
+}: {
+  initialDraft?: string;
+}) {
   const generation = useSession((state) => state.generation);
-  return <ChatWorkspace key={generation} />;
+  return <ChatWorkspace key={generation} initialDraft={initialDraft} />;
 }
-function ChatWorkspace() {
+function ChatWorkspace({ initialDraft }: { initialDraft: string }) {
   const {
     messages,
     pending,
@@ -89,7 +95,7 @@ function ChatWorkspace() {
     if (window.innerWidth <= 900) setSidebar(false);
     void select(id);
   }
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(initialDraft);
   const [now, setNow] = useState(() => Date.now());
   const bottom = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -112,6 +118,12 @@ function ChatWorkspace() {
     return () => window.clearInterval(timer);
   }, [retryAt]);
   const remaining = Math.max(0, Math.ceil((retryAt - now) / 1000));
+  function reloadCurrentConversation() {
+    const current = useChat.getState();
+    if (!threadId || current.threadId !== threadId || current.pending) return;
+    void current.select(threadId);
+    void current.loadList();
+  }
   function submit() {
     if (
       !draft.trim() ||
@@ -249,7 +261,9 @@ function ChatWorkspace() {
                   </div>
                   <div
                     className={
-                      item.plan ? 'message-body message-plan' : 'message-body'
+                      item.plan || item.decisions?.length
+                        ? 'message-body message-plan'
+                        : 'message-body'
                     }
                   >
                     <div className="message-author">
@@ -258,17 +272,41 @@ function ChatWorkspace() {
                         <Tag
                           color={item.status === 'REJECT' ? 'orange' : 'gold'}
                         >
-                          {item.status === 'REJECT' ? '暂无法回答' : '需要复核'}
+                          {item.status === 'REJECT'
+                            ? '暂无法回答'
+                            : item.status === 'WAITING_APPROVAL'
+                              ? item.decisions?.length &&
+                                item.decisions.every(
+                                  (decision) => decision.status !== 'PENDING',
+                                )
+                                ? '审批已处理'
+                                : '待人工审批'
+                              : '需要复核'}
                         </Tag>
                       )}
                     </div>
                     <div className="message-bubble">
-                      {item.plan && <PlanPreviewCard plan={item.plan} />}
+                      {item.plan && !item.decisions?.some(isPlanDecision) && (
+                        <PlanPreviewCard plan={item.plan} />
+                      )}
                       {item.role === 'assistant' ? (
                         item.text && <SafeMarkdown text={item.text} />
                       ) : (
                         <p>{item.text}</p>
                       )}
+                      {item.decisions?.map((decision) => (
+                        <DecisionCard
+                          key={decision.id}
+                          item={decision}
+                          disabled={pending}
+                          allowResume={item.status === 'WAITING_APPROVAL'}
+                          onResolved={(resolved) => {
+                            if (resolved.decisionType === 'MEMORY_CHANGE')
+                              reloadCurrentConversation();
+                          }}
+                          onResumed={reloadCurrentConversation}
+                        />
+                      ))}
                     </div>
                   </div>
                 </article>

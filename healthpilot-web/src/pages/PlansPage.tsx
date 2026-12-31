@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { Alert, App, Button, Collapse, Popconfirm, Tag } from 'antd';
+import { Link, useInRouterContext } from 'react-router';
 import { healthApi } from '../api/services';
 import { isCanceled, toApiError } from '../api/client';
 import type { ApiError } from '../api/client';
 import type { Plan } from '../types/api';
+import { DecisionInbox } from '../components/DecisionInbox';
 import { useResource } from '../hooks/useResource';
 import {
   EmptyState,
@@ -29,6 +31,7 @@ const days: Record<string, string> = {
   '7': '周日',
 };
 export default function PlansPage() {
+  const inRouter = useInRouterContext();
   const state = useResource(healthApi.plans);
   const [busy, setBusy] = useState<number>();
   const [error, setError] = useState<ApiError>();
@@ -57,9 +60,18 @@ export default function PlansPage() {
       <Alert
         type="info"
         showIcon
-        title="当前展示已保存的计划"
-        description="在 AI 健康助手中发送“规划健康计划”可以预览候选计划。聊天预览不会自动保存到这里。本页可查看和确认已有草稿，已确认计划不可覆盖。"
+        title="生成计划与环境信息"
+        description="在 AI 助手中申请七天计划，收到待审批方案后可在本页处理。聊天预览不会自动保存到这里。当前接口暂不支持从浏览器发起已有草稿的 AI 调整。计划接口不返回生成时的环境数据，执行时的气象提醒请查看通知。"
       />
+      {inRouter && (
+        <>
+          <div className="management-heading">
+            <Link to="/chat?request=plan">申请生成七天计划</Link>
+            <Link to="/notifications">查看提醒与环境预警</Link>
+          </div>
+          <DecisionInbox plansOnly onPlanResolved={state.reload} />
+        </>
+      )}
       <ErrorNotice error={error || state.error} retry={state.reload} />
       {state.loading ? (
         <Loading />
@@ -131,9 +143,7 @@ export default function PlansPage() {
         ) : (
           <section className="panel">
             <EmptyState title="还没有已保存的七天计划">
-              <p className="muted">
-                计划生成工具接入后，正式计划将在这里展示。
-              </p>
+              <p className="muted">审批确认后的计划会在这里显示。</p>
             </EmptyState>
           </section>
         ))

@@ -4,6 +4,7 @@ import { healthApi } from '../api/services';
 import { ApiError, isCanceled, toApiError } from '../api/client';
 import { useResource } from '../hooks/useResource';
 import { ErrorNotice, Loading, PageHeading } from '../components/Feedback';
+import { LocationPanel } from '../components/LocationPanel';
 import { activityLabels, options } from '../utils/labels';
 import type { Profile, ProfileInput } from '../types/api';
 
@@ -172,6 +173,7 @@ export default function ProfilePage() {
           </>
         )
       )}
+      <LocationPanel />
     </div>
   );
 }

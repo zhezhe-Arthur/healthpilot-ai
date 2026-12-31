@@ -1436,6 +1436,52 @@ nav a.active {
   flex: 1;
   min-width: 0;
 }
+.management-stack,
+.management-row {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.management-stack > .ant-btn,
+.management-row > .ant-btn {
+  justify-self: start;
+}
+.management-row {
+  border-top: 1px solid #dfebe3;
+  padding-block: 12px;
+}
+.management-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.management-content {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.management-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-inline-size: 0;
+}
+.management-filter {
+  min-width: 135px;
+}
+.decision-card {
+  border: 1px solid #dfebe3;
+  border-radius: 14px;
+  padding: 14px;
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+}
+.sidebar {
+  overflow-y: auto;
+}
+
 .history-sidebar {
   width: 250px;
   flex-shrink: 0;

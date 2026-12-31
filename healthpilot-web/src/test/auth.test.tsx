@@ -39,6 +39,17 @@ it('login succeeds and enters the authenticated health overview', async () => {
   transport.defaults.adapter = async (config) => {
     if (config.url === '/v1/auth/login') return reply(config, tokens);
     if (config.url === '/v1/health-profile') throw fail(config, 404);
+    if (config.url === '/v1/decisions')
+      return reply(config, {
+        decisions: [],
+        page: 0,
+        size: 10,
+        hasNext: false,
+      });
+    if (config.url === '/v1/health-notifications/unread-count')
+      return reply(config, { unreadCount: 0 });
+    if (config.url === '/v1/health-reminder-settings')
+      return reply(config, { effectiveTimezoneId: null });
     return reply(config, []);
   };
   show();
