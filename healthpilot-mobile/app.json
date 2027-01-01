@@ -1,0 +1,14 @@
+{
+  "expo": {
+    "name": "HealthPilot",
+    "slug": "healthpilot-mobile",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "healthpilotmobile",
+    "userInterfaceStyle": "light",
+    "android": { "package": "com.healthpilot.mobile" },
+    "ios": { "bundleIdentifier": "com.healthpilot.mobile" },
+    "plugins": ["expo-router"],
+    "experiments": { "typedRoutes": true }
+  }
+}

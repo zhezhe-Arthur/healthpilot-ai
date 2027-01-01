@@ -1,7 +1,7 @@
 # HealthPilot AI 开发手册
 
 > v1.15 · 2026-12-17
-> 范围：第一章 Server（Java 服务）；第二章 Docker（WSL2、Docker Desktop、OpenSandbox）；第三章 HealthPilot-agent（Python AI 服务）；第四章 HealthPilot-web（React 用户端）
+> 范围：第一章 Server（Java 服务）；第二章 Docker（WSL2、Docker Desktop、OpenSandbox）；第三章 HealthPilot-agent（Python AI 服务）；第四章 HealthPilot-web（React 用户端）；第五章 HealthPilot-mobile（React Native 手机端）
 > 本手册记录**项目开发架构、设计约束、实现状态及技术原理**。日常启动与故障处理见《HealthPilot AI 运行手册》。
 
 ## 第一章 Server（Java 服务）
@@ -895,3 +895,11 @@ Python 专项 5 项通过。全量离线收集 1342 项，63 项因涉及真实�
 公开 Chat 请求没有来自 Java 的同周草稿目标及版本，前端无法发起可信的 AI 草稿调整。Java 计划和审批 DTO 也尚未返回生成时的结构化环境数据。前端可以处理已存在的调整决策，并展示调度通知所带的环境内容；这两项接口缺口需要后端单独处理。记忆与计划审批的旧版本对比依赖目标仍处于同版本，并无历史快照接口。首页决策列表也没有会话 ID，记忆审批需打开对应的历史会话。真实 Java–Python、数据库持久化及浏览器人工验收使用运行手册的流程确认。
 
 本轮前端共 7 个测试文件、97 项离线测试通过。新增 7 项页面流程测试覆盖所在地确认、记忆写入及停用、审批冲突重读、Agent 恢复失败重试、计划草稿差异与 Java 审批、提醒版本和通知长 ID。TypeScript、ESLint 和 Vite 构建通过。桌面 Chrome 使用仅本机的模拟 API 验证登录、首页和新增业务路由，390px 视口验证抽屉导航及长期记忆、通知页面无横向溢出。Vite 主包约 773 kB（gzip 256 kB），仍有体积提示。本机 Java 8080 和 FastAPI 8000 未监听，真实审批、会话重启恢复、跨账号数据库隔离和到期调度未执行。
+
+## 第五章 HealthPilot-mobile（React Native 手机端）
+
+`healthpilot-mobile` 是独立的 Expo SDK 58 工程，使用 React Native 0.88、React 19.3、TypeScript strict 和 Expo Router。文件路由位于 `src/app`，今日、助手、通知和我的使用原生底部导航。基础工程只显示设备本地日期和入口状态，不读取任何健康数据。
+
+业务接入阶段将由手机端调用 Java，复用已有的身份、会话、计划和审批契约。第一批接入登录、首页和历史会话读取。凭证持久化、审批提交、站内通知读取和系统推送属于后续工作。当前 Android 包名和 iOS Bundle ID `com.healthpilot.mobile` 用于开发，发布前需确认。
+
+基础工程已通过 TypeScript 检查及 Android Metro 导出。锁定 Expo 58.1.5、React Native 0.88.2、React 19.3.0 和 Expo Router 58.1.2。Pixel 7 Pro 模拟器已启动，本轮 Expo Go 下载超时，四页实机渲染仍待验证。
